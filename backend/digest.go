@@ -1,0 +1,265 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Errors a camera call can end in. The API turns them into the "problem" the UI shows.
+var (
+	errAuth    = errors.New("the camera refused the user or password")
+	errOffline = errors.New("no answer from the camera")
+	errCert    = errors.New("the camera's certificate is not trusted")
+)
+
+// classify maps a transport error to one of the errors above.
+func classify(err error) error {
+	if err == nil || errors.Is(err, errAuth) {
+		return err
+	}
+	var certErr *tls.CertificateVerificationError
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &certErr) || errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &invalid) {
+		return fmt.Errorf("%w: %v", errCert, err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: %v", errOffline, err)
+	}
+	return err
+}
+
+// challenge is a parsed "WWW-Authenticate: Digest ..." header, reused for later requests.
+type challenge struct {
+	realm, nonce, opaque, qop, algorithm string
+	nc                                   int
+}
+
+var challengeField = regexp.MustCompile(`(\w+)=(?:"([^"]*)"|([^,\s]+))`)
+
+func parseChallenge(headers []string) *challenge {
+	for _, h := range headers {
+		if len(h) < 7 || !strings.EqualFold(h[:7], "digest ") {
+			continue
+		}
+		c := &challenge{}
+		for _, m := range challengeField.FindAllStringSubmatch(h[7:], -1) {
+			v := m[2]
+			if v == "" {
+				v = m[3]
+			}
+			switch strings.ToLower(m[1]) {
+			case "realm":
+				c.realm = v
+			case "nonce":
+				c.nonce = v
+			case "opaque":
+				c.opaque = v
+			case "qop":
+				c.qop = v
+			case "algorithm":
+				c.algorithm = v
+			}
+		}
+		if c.nonce != "" {
+			return c
+		}
+	}
+	return nil
+}
+
+func hasBasic(headers []string) bool {
+	for _, h := range headers {
+		if len(h) >= 5 && strings.EqualFold(h[:5], "basic") {
+			return true
+		}
+	}
+	return false
+}
+
+// authorize builds the Authorization header value for one request.
+func (c *challenge) authorize(user, pass, method, uri string) string {
+	hash := func(s string) string {
+		if strings.HasPrefix(strings.ToUpper(c.algorithm), "SHA-256") {
+			sum := sha256.Sum256([]byte(s))
+			return hex.EncodeToString(sum[:])
+		}
+		sum := md5.Sum([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+	c.nc++
+	nc := fmt.Sprintf("%08x", c.nc)
+	raw := make([]byte, 8)
+	_, _ = rand.Read(raw)
+	cnonce := hex.EncodeToString(raw)
+	ha1 := hash(user + ":" + c.realm + ":" + pass)
+	if strings.HasSuffix(strings.ToLower(c.algorithm), "-sess") {
+		ha1 = hash(ha1 + ":" + c.nonce + ":" + cnonce)
+	}
+	ha2 := hash(method + ":" + uri)
+	auth := false
+	for _, q := range strings.Split(c.qop, ",") {
+		if strings.TrimSpace(q) == "auth" {
+			auth = true
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `Digest username="%s", realm="%s", nonce="%s", uri="%s"`, user, c.realm, c.nonce, uri)
+	if auth {
+		fmt.Fprintf(&b, `, qop=auth, nc=%s, cnonce="%s", response="%s"`, nc, cnonce, hash(ha1+":"+c.nonce+":"+nc+":"+cnonce+":auth:"+ha2))
+	} else {
+		fmt.Fprintf(&b, `, response="%s"`, hash(ha1+":"+c.nonce+":"+ha2))
+	}
+	if c.opaque != "" {
+		fmt.Fprintf(&b, `, opaque="%s"`, c.opaque)
+	}
+	if c.algorithm != "" {
+		fmt.Fprintf(&b, `, algorithm=%s`, c.algorithm)
+	}
+	return b.String()
+}
+
+// camera is one Axis device as the backend reaches it.
+type camera struct {
+	address string // host or host:port, as the admin typed it
+	user    string
+	pass    string
+	local   bool // the host camera itself: plain HTTP on the loopback address with the ACAP service account
+	verify  bool // check the HTTPS certificate
+
+	mu sync.Mutex
+	ch *challenge
+}
+
+func (c *camera) scheme() string {
+	if c.local {
+		return "http"
+	}
+	return "https"
+}
+
+// hostPort is the address to dial.
+func (c *camera) hostPort() string {
+	if _, _, err := net.SplitHostPort(c.address); err == nil {
+		return c.address
+	}
+	if c.local {
+		return net.JoinHostPort(strings.Trim(c.address, "[]"), "80")
+	}
+	return net.JoinHostPort(strings.Trim(c.address, "[]"), "443")
+}
+
+func (c *camera) tlsConfig() *tls.Config {
+	host, _, _ := net.SplitHostPort(c.hostPort())
+	return &tls.Config{InsecureSkipVerify: !c.verify, ServerName: host} //nolint:gosec // off by default on purpose: cameras carry self-signed certificates
+}
+
+var transports = struct {
+	sync.Mutex
+	m map[bool]*http.Transport
+}{m: map[bool]*http.Transport{}}
+
+func (c *camera) client() *http.Client {
+	transports.Lock()
+	defer transports.Unlock()
+	t := transports.m[c.verify]
+	if t == nil {
+		t = &http.Transport{
+			TLSClientConfig:       &tls.Config{InsecureSkipVerify: !c.verify}, //nolint:gosec // see tlsConfig
+			MaxIdleConnsPerHost:   2,
+			IdleConnTimeout:       60 * time.Second,
+			ResponseHeaderTimeout: 20 * time.Second,
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+		}
+		transports.m[c.verify] = t
+	}
+	return &http.Client{Transport: t}
+}
+
+// authHeader returns the Authorization value for a request, or "" when no challenge is known yet.
+func (c *camera) authHeader(method, uri string) string {
+	if c.local {
+		return "Basic " + basic(c.user, c.pass)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ch == nil {
+		return ""
+	}
+	return c.ch.authorize(c.user, c.pass, method, uri)
+}
+
+// learn stores the challenge of a 401 answer. It reports whether a retry makes sense.
+func (c *camera) learn(h http.Header) bool {
+	headers := h.Values("WWW-Authenticate")
+	if ch := parseChallenge(headers); ch != nil {
+		c.mu.Lock()
+		c.ch = ch
+		c.mu.Unlock()
+		return true
+	}
+	return false
+}
+
+// do sends one request and answers the 401 challenge once. The caller closes the body.
+func (c *camera) do(ctx context.Context, method, path string, body []byte, contentType string) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, method, c.scheme()+"://"+c.hostPort()+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if a := c.authHeader(method, path); a != "" {
+			req.Header.Set("Authorization", a)
+		}
+		resp, err := c.client().Do(req)
+		if err != nil {
+			return nil, classify(err)
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			return resp, nil
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		resp.Body.Close()
+		if attempt > 0 || c.local || !c.learn(resp.Header) {
+			return nil, errAuth
+		}
+	}
+}
+
+// call is do for small answers: it returns the body and treats any status but 200 as an error.
+func (c *camera) call(ctx context.Context, method, path string, body []byte, contentType string) ([]byte, http.Header, error) {
+	resp, err := c.do(ctx, method, path, body, contentType)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, nil, classify(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return data, resp.Header, fmt.Errorf("%s %s: status %d", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode)
+	}
+	return data, resp.Header, nil
+}

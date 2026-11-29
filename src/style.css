@@ -1,0 +1,334 @@
+:root {
+  --bg: #000;
+  --surface: #1c1c1e;
+  --surface-hover: #2c2c2e;
+  /* Panel = the page-like background of a configuration screen; group = the surfaces that sit on it. */
+  --panel: #09090a;
+  --group: #141416;
+  --group-hover: #1c1c1f;
+  --sep: #26262a;
+  --field: #141416;
+  /* Strip behind a field's label. */
+  --label: #0c0c0c;
+  /* Row strips in lists and tables. */
+  --strip: #0c0c0c;
+  --strip-hover: #141416;
+  --hover: rgba(255, 255, 255, 0.04);
+  --text: #fff;
+  --sec: #a1a1a8;
+  --on-bg: #fff;
+  --on-fg: #000;
+  --seg-on: #48484a;
+  --track: #1c1c1e;
+  --track-hl: #3a3a3c;
+  /* One accent: Axis yellow, for the main action, focus and selection. Blue stays for recordings on the timeline. */
+  --accent: #ffcc33;
+  --fill: #ffcc33;
+  --on-fill: #000;
+  --orange: #ff9f0a;
+  --yellow: #ffcc33;
+  --red: #ff6961;
+  --rec: #0a84ff;
+  --gap: 12px;
+  /* Space between a cut-out control and the surface around it. */
+  --inset: 5px;
+  --r: 14px;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #e9e9ee;
+  --surface: #fff;
+  --surface-hover: #f4f4f7;
+  --panel: #f4f4f7;
+  --group: #fff;
+  --group-hover: #f0f0f4;
+  --sep: #dedee3;
+  --field: #fff;
+  --label: #fff;
+  --strip: #fff;
+  --strip-hover: #f0f0f4;
+  --hover: rgba(0, 0, 0, 0.04);
+  --text: #000;
+  --sec: #636368;
+  --on-bg: #1c1c1e;
+  --on-fg: #fff;
+  --seg-on: #fff;
+  --track: #d6d6dc;
+  --track-hl: #bcbcc4;
+  --accent: #8a6500;
+  --orange: #a84e00;
+  --red: #c4001a;
+  color-scheme: light;
+}
+
+html, body, #app { height: 100%; margin: 0; background: var(--bg); }
+body {
+  font: 15px/1.3 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Helvetica Neue', system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; }
+button:disabled { cursor: default; opacity: 0.4; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.screen { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+
+/* Cut-out controls: a notch in the page colour with inverted corners where the surface flows around it. */
+.notch { position: absolute; z-index: 5; display: flex; gap: 8px; padding: var(--gap); background: var(--bg); }
+.notch::before, .notch::after { content: ''; position: absolute; width: 14px; height: 14px; pointer-events: none; }
+.notch.tr { top: 0; right: 0; padding: var(--gap) var(--gap) var(--inset) var(--inset); border-bottom-left-radius: calc(22px + var(--inset)); }
+.notch.tr::before { top: var(--gap); left: -14px; background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--bg) 14px); }
+.notch.tr::after { top: 100%; right: var(--gap); background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--bg) 14px); }
+.notch.tl { top: 0; left: 0; padding: var(--gap) var(--inset) var(--inset) var(--gap); border-bottom-right-radius: calc(22px + var(--inset)); }
+.notch.tl::before { top: var(--gap); right: -14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--bg) 14px); }
+.notch.tl::after { top: 100%; left: var(--gap); background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--bg) 14px); }
+.notch.bc { bottom: 0; left: 0; right: 0; margin: 0 auto; width: fit-content; padding: var(--inset) var(--inset) var(--gap); border-radius: calc(22px + var(--inset)) calc(22px + var(--inset)) 0 0; }
+.notch.bc::before { bottom: var(--gap); left: -14px; background: radial-gradient(circle at 0 0, transparent 13.5px, var(--bg) 14px); }
+.notch.bc::after { bottom: var(--gap); right: -14px; background: radial-gradient(circle at 100% 0, transparent 13.5px, var(--bg) 14px); }
+
+.pill {
+  height: 44px; min-width: 44px; box-sizing: border-box; padding: 0 20px; border-radius: 22px;
+  background: var(--surface); display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-weight: 600; white-space: nowrap; transition: background 0.15s, transform 0.15s;
+}
+.pill:hover:not(:disabled) { background: var(--surface-hover); }
+.pill:active:not(:disabled) { transform: scale(0.96); }
+.pill.icon { padding: 0; width: 44px; }
+.pill.primary { background: var(--fill); color: var(--on-fill); }
+.pill.primary:hover:not(:disabled) { background: #ffd75c; }
+.pill.mark { background: var(--yellow); color: #000; }
+.pill.mark:hover:not(:disabled) { background: #ffd75c; }
+
+.seg { display: flex; height: 44px; box-sizing: border-box; padding: 3px; border-radius: 22px; background: var(--surface); font-size: 14px; font-weight: 600; }
+.seg button { min-width: 92px; padding: 0 20px; border-radius: 19px; transition: background 0.2s, color 0.2s; }
+.seg button.on { background: var(--on-bg); color: var(--on-fg); }
+
+/* Configuration: one panel with inset grouped lists. */
+.panel { flex: 1; min-height: 0; margin: var(--gap); background: var(--panel); border-radius: var(--r); overflow-y: auto; }
+.panel > main { max-width: 720px; margin: 0 auto; padding: 72px 16px 96px; display: flex; flex-direction: column; gap: 20px; }
+.panel > main.wide { max-width: 1000px; }
+.panel > main.narrow { max-width: 640px; }
+.panel > main.full { max-width: none; }
+.panel > main.xwide { max-width: 1400px; }
+h1 { margin: 0; padding: 0 4px; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+.cap { margin: 0 0 -12px; padding: 0 16px; font-size: 13px; font-weight: 400; color: var(--sec); }
+.group { background: var(--group); border-radius: var(--r); overflow: hidden; }
+.group > * + * { border-top: 1px solid var(--sep); }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 16px; text-align: left; }
+.row.two { padding-top: 11px; padding-bottom: 11px; }
+button.row:hover:not(:disabled) { background: var(--hover); }
+button.row:disabled { opacity: 1; }
+.grow { flex: 1; min-width: 0; }
+.sub { display: block; font-size: 13px; color: var(--sec); }
+.val { color: var(--sec); text-align: right; }
+/* Editable values sit in a field; read-only values are plain text. */
+.row input, .row select {
+  flex: 0 1 58%; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 8px;
+  background: var(--field); color: var(--text); outline: none; text-align: left;
+}
+.row input::placeholder { color: var(--sec); }
+.row input:focus-visible, .row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.row:has(input, select) { justify-content: space-between; }
+select option { background: var(--group); color: var(--text); }
+.link { color: var(--accent); }
+.dim { color: var(--sec); }
+.warn { color: var(--orange); }
+.del { color: var(--red); }
+.tabular { font-variant-numeric: tabular-nums; }
+
+.switch { flex: none; display: flex; width: 51px; height: 31px; padding: 2px; border-radius: 16px; background: var(--sep); transition: background 0.2s; }
+.switch i { width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.2s; }
+.switch[aria-checked='true'] { background: #30d158; }
+.switch[aria-checked='true'] i { transform: translateX(20px); }
+
+/* Editor panel that slides in beside a list. It is a surface of its own, with its own bottom notch. */
+.pane { position: relative; display: flex; flex-direction: column; height: 100%; }
+.pane > .panel { margin: 0; }
+.row.back { gap: 8px; padding: 0 4px; margin-bottom: -8px; width: auto; align-self: flex-start; }
+/* Inside a side panel the surface reaches the panel's own edge, so its notch sits flush on that edge. */
+.pane > .notch.bc { padding-bottom: 0; }
+.pane > .notch.bc::before, .pane > .notch.bc::after { bottom: 0; }
+/* Number fields without the browser's spinner, so the value lines up with the other rows. */
+.row input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+.row input[type='number']::-webkit-inner-spin-button, .row input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.row select { cursor: pointer; }
+
+.switch { background: var(--bg); }
+
+/* ---- Forms in our own language (replaces the grouped-rows look) ----
+   Every field is its own strip, like a row of the camera table. What you can change sits in a pocket
+   cut into the strip's right end; read-only values are plain text on the strip. */
+.group { display: flex; flex-direction: column; gap: 4px; background: none; border-radius: 0; overflow: visible; }
+.group > * + * { border-top: 0; }
+.row { position: relative; min-height: 48px; padding: 0 16px; border-radius: var(--r); background: var(--group); overflow: hidden; }
+.row.two { padding-top: 8px; padding-bottom: 8px; }
+.row:has(> input, > select, > .pocket) { padding-right: 0; }
+.row:has(> .cut.end) { padding-right: 62px; }
+button.row:hover:not(:disabled) { background: var(--group-hover); }
+.row input, .row select {
+  flex: 0 1 58%; align-self: stretch; height: auto; min-height: 48px; padding: 0 16px 0 20px; border: 0; border-radius: 24px 0 0 24px;
+  background-color: var(--panel); color: var(--text); text-align: left; outline: none;
+}
+.row input:focus-visible, .row select:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.row select {
+  appearance: none; -webkit-appearance: none; padding-right: 42px; cursor: pointer;
+}
+.pocket { flex: none; align-self: stretch; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-radius: 24px 0 0 24px; background: var(--panel); }
+.pocket.fill { flex: 0 1 58%; min-width: 0; padding-left: 0; }
+.pocket.fill select { flex: 1; min-height: 0; background-color: transparent; border-radius: 24px 0 0 24px; }
+.seg.mini { height: 36px; padding: 2px; border-radius: 18px; font-size: 13px; }
+.seg.mini button { min-width: 0; padding: 0 14px; border-radius: 16px; }
+.round { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 18px; background: var(--group); transition: background 0.15s; }
+.round:hover:not(:disabled) { background: var(--group-hover); }
+.pill.small { height: 36px; min-width: 36px; padding: 0 14px 0 12px; border-radius: 18px; font-size: 13px; background: var(--group); }
+.pill.small:hover:not(:disabled) { background: var(--group-hover); }
+.pill.small.back { align-self: flex-start; margin-bottom: -8px; }
+.pill.armed, .pill.armed:hover:not(:disabled) { background: #c4001a; color: #fff; }
+.caprow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: -12px; padding: 0 2px 0 16px; }
+.caprow .cap { margin: 0; padding: 0; }
+/* A side panel's own top-left notch (delete). The surface reaches the panel's edge, so it sits flush. */
+.pane > .notch.tl { padding: 0 var(--inset) var(--inset) 0; }
+.pane > .notch.tl::before { top: 0; }
+.pane > .notch.tl::after { left: 0; }
+
+/* Fields, final shape: the same three steps as a table row's arrow. The strip carries the label,
+   a dark pocket is cut into its right end, and the lighter rounded input sits in that pocket with an even gap. */
+.pocket { flex: none; align-self: stretch; display: flex; align-items: center; gap: 5px; padding: 0 5px; border-radius: 24px 0 0 24px; background: var(--panel); }
+.pocket.fill { flex: 0 1 60%; min-width: 0; padding-left: 5px; }
+.row .pocket input, .row .pocket select {
+  flex: 1; min-width: 0; align-self: center; height: 38px; min-height: 0; padding: 0 16px; border: 0; border-radius: 19px;
+  background-color: var(--field); color: var(--text);
+}
+.pocket .round { width: 38px; height: 38px; border-radius: 19px; background: var(--field); }
+.seg.mini { height: 38px; border-radius: 19px; background: var(--field); }
+.seg.mini button { border-radius: 17px; }
+
+/* The label side of a field row. Rows you can click keep the normal strip colour. */
+.row:not(button) { background: var(--label); }
+
+/* A small icon at the right end of a text field says what it holds. Drop-downs keep their arrow there. */
+.row .pocket input[data-icon] { padding-right: 40px; }
+
+/* Labels are quieter than values. The value is what gets read and edited, so it carries the contrast;
+   whether it can be changed is shown by the field shape, not by its colour. */
+.row:not(button) { color: var(--sec); }
+.row:not(button) .val { color: var(--text); }
+
+/* Field errors: a red ring on the input and one plain sentence under the row. */
+.field { display: flex; flex-direction: column; }
+.field.bad input, .row.bad select { box-shadow: inset 0 0 0 2px var(--red); }
+.err { margin: 4px 16px 6px; font-size: 12px; line-height: 1.35; color: var(--red); }
+
+/* Delete is always red with a white icon. Pressed once, it brightens and shows a tick: press again to confirm. */
+.pill.danger, .pill.danger:hover:not(:disabled) { background: #c4001a; color: #fff; }
+.pill.danger.armed, .pill.danger.armed:hover:not(:disabled) { background: #ff3b30; color: #fff; }
+.row .val.warn { color: var(--orange); }
+
+/* A list row on one line: bold name, then its details, cut with an ellipsis. */
+.row.one .grow { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.one b { font-weight: 600; margin-right: 10px; }
+.row.one .grow span { font-size: 13px; color: var(--sec); }
+/* Section headings start on the same left line as the strips below them. */
+.cap { padding: 0 2px; }
+.caprow { padding: 0 2px; }
+
+/* Tooltip: a small dark pill in the same family as the buttons. */
+.tip {
+  position: fixed; top: 0; left: 0; z-index: 100; max-width: min(340px, calc(100vw - 16px)); box-sizing: border-box; padding: 7px 12px; border-radius: 12px;
+  background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; line-height: 1.35;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--sep);
+  pointer-events: none; opacity: 0; transform: translateY(3px); transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.tip.on { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .tip { transition: none; } }
+
+/* Drop-down (SelectBox): the closed control is a field like any other; the list is a floating dark sheet. */
+.row .pocket .sel {
+  flex: 1; min-width: 0; height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 0 14px 0 16px; border-radius: 19px; background: var(--field); color: var(--text); text-align: left;
+}
+.sel > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sel > svg { flex: none; color: var(--sec); transition: transform 0.15s; }
+.sel[aria-expanded='true'] > svg { transform: rotate(180deg); }
+.sel:focus-visible, .sel[aria-expanded='true'] { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.row.bad .sel { box-shadow: inset 0 0 0 2px var(--red); }
+.sel-pop {
+  position: fixed; z-index: 90; box-sizing: border-box; padding: 5px; border-radius: 16px; overflow-y: auto;
+  background: var(--surface); color: var(--text); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--sep);
+  font: inherit; font-size: 14px;
+}
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; padding: 0 12px; border-radius: 11px; cursor: pointer; }
+.opt > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.opt > svg { flex: none; }
+.opt.active { background: var(--surface-hover); }
+
+/* Show/hide button inside a focused password field, where the key icon normally sits. */
+.pocket { position: relative; }
+.row .pocket input.eyed { padding-right: 44px; }
+.eye {
+  position: absolute; right: 9px; top: 50%; width: 30px; height: 30px; margin-top: -15px; border-radius: 15px;
+  display: flex; align-items: center; justify-content: center; color: var(--sec); transition: background 0.15s, color 0.15s;
+}
+.eye:hover, .eye[aria-pressed='true'] { background: var(--surface-hover); color: var(--text); }
+
+/* A device problem in the side panel: orange warning icon and one plain sentence. */
+.pane .fault { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px 16px; border-radius: var(--r); background: var(--label); font-size: 13px; line-height: 1.4; }
+.pane .fault svg { flex: none; margin-top: 1px; color: var(--orange); }
+
+/* Date and time picker: a floating dark sheet, round day buttons, black wells for the time. */
+.dtp-back { position: fixed; inset: 0; z-index: 89; }
+.dtp {
+  position: fixed; z-index: 90; width: 300px; box-sizing: border-box; padding: 12px; border-radius: 20px;
+  background: var(--surface); color: var(--text); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--sep);
+  display: flex; flex-direction: column; gap: 8px; font-size: 14px;
+}
+.dtp-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.dtp-head .round { background: none; }
+.dtp-head .round:hover:not(:disabled) { background: var(--surface-hover); }
+.dtp-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; row-gap: 2px; }
+.dow { font-size: 11px; color: var(--sec); }
+.day { width: 36px; height: 36px; border-radius: 18px; font-variant-numeric: tabular-nums; transition: background 0.12s; }
+.day:hover:not(:disabled):not(.on) { background: var(--surface-hover); }
+.day.other { color: var(--sec); }
+.day.on { background: var(--on-bg); color: var(--on-fg); font-weight: 600; }
+.day:disabled { opacity: 0.25; }
+.dtp-time { display: flex; align-items: center; justify-content: center; gap: 6px; padding-top: 4px; font-size: 16px; font-weight: 600; }
+.dtp-time input {
+  width: 52px; height: 40px; padding: 0; border: 0; border-radius: 12px; outline: none;
+  background: var(--bg); color: var(--text); text-align: center; font-weight: 600;
+}
+.dtp-time input:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* List and table rows share one strip colour; the round buttons in their pockets keep the button colour. */
+button.row { background: var(--strip); }
+button.row:hover:not(:disabled) { background: var(--strip-hover); }
+
+/* Pockets at the ends of a strip. Right end: the open arrow or a tick. Left end: an icon saying what the row is.
+   Both are the panel colour cut into the strip, with a round button-coloured disc inside. */
+.cut { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 5px; background: var(--panel); }
+.cut.end { right: 0; border-radius: 24px 0 0 24px; }
+.cut.start { left: 0; border-radius: 0 24px 24px 0; }
+.cut > .go { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 19px; background: var(--group); transition: background 0.15s; }
+.cut.start > .go { color: var(--sec); }
+.cut > .go.picked { background: var(--on-bg); color: var(--on-fg); }
+button.row:hover:not(:disabled) .cut.end > .go:not(.picked) { background: var(--group-hover); }
+.row:has(> .cut.start) { padding-left: 62px; }
+
+/* Two-line list rows (views): a bold name over one quiet line of detail. */
+.row.two .grow > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title { font-weight: 600; color: var(--text); }
+
+/* The icon at the right end of a text field. */
+.ficon { position: absolute; right: 16px; top: 50%; display: flex; transform: translateY(-50%); color: var(--sec); pointer-events: none; }
+/* Icons in pockets are quiet; a picked row's tick takes the strong colour. */
+.cut.end > .go { color: var(--sec); }
+.cut.end > .go.picked { color: var(--on-fg); }
+
+/* A row that is a link (open the camera's own interface) looks and behaves like a button row. */
+a.row { background: var(--strip); color: var(--text); text-decoration: none; transition: background 0.15s; }
+a.row:hover { background: var(--strip-hover); }
+a.row:hover .cut.end > .go { background: var(--group-hover); }

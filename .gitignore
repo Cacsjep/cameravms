@@ -1,0 +1,10 @@
+node_modules
+dist
+.env.local
+.env
+backend/cameravms
+acap/cameravms
+acap/html
+*.eap
+backend/*.json
+backend/localdata
