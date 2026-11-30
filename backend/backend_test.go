@@ -27,9 +27,8 @@ const eventInstances = `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/200
 </wstop:TopicSet></aev:GetEventInstancesResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`
 
 type fakeCamera struct {
-	t     *testing.T
-	soap  []string
-	rules string
+	t    *testing.T
+	soap []string
 	// PTZ: ptzModes is Properties.PTZ.DriverModeList ("" = no PTZ); ptz collects the ptz.cgi queries.
 	ptzModes string
 	ptz      []string
@@ -117,7 +116,7 @@ func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(s, "GetEventInstances"):
 			fmt.Fprint(w, eventInstances)
 		case strings.Contains(s, "GetActionRules"):
-			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><SOAP-ENV:Body><aa:GetActionRulesResponse><aa:ActionRules><aa:ActionRule><aa:RuleID>3</aa:RuleID><aa:Name>Motion</aa:Name><aa:Enabled>true</aa:Enabled><aa:StartEvent><wsnt:TopicExpression Dialect="x">tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY</wsnt:TopicExpression><wsnt:MessageContent Dialect="y">boolean(//SimpleItem[@Name="active" and @Value="1"]) and boolean(//SimpleItem[@Name="zone" and @Value="2"])</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>7</aa:PrimaryAction></aa:ActionRule><aa:ActionRule><aa:RuleID>4</aa:RuleID><aa:Name>Mail</aa:Name><aa:Enabled>true</aa:Enabled><aa:PrimaryAction>8</aa:PrimaryAction></aa:ActionRule></aa:ActionRules></aa:GetActionRulesResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
+			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><SOAP-ENV:Body><aa:GetActionRulesResponse><aa:ActionRules><aa:ActionRule><aa:RuleID>3</aa:RuleID><aa:Name>Motion</aa:Name><aa:Enabled>true</aa:Enabled><aa:StartEvent><wsnt:TopicExpression Dialect="x">tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY</wsnt:TopicExpression><wsnt:MessageContent Dialect="y">boolean(//SimpleItem[@Name="active" and @Value="1"]) and boolean(//SimpleItem[@Name="zone" and @Value="2"])</wsnt:MessageContent></aa:StartEvent><aa:Conditions><aa:Condition><wsnt:TopicExpression Dialect="x">tns1:Device/tnsaxis:IO/Port</wsnt:TopicExpression><wsnt:MessageContent Dialect="y">boolean(//SimpleItem[@Name="port" and @Value="1"])</wsnt:MessageContent></aa:Condition></aa:Conditions><aa:PrimaryAction>7</aa:PrimaryAction></aa:ActionRule><aa:ActionRule><aa:RuleID>4</aa:RuleID><aa:Name>Mail</aa:Name><aa:Enabled>true</aa:Enabled><aa:PrimaryAction>8</aa:PrimaryAction></aa:ActionRule></aa:ActionRules></aa:GetActionRulesResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
 		case strings.Contains(s, "GetActionConfigurations"):
 			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1"><SOAP-ENV:Body><aa:GetActionConfigurationsResponse><aa:ActionConfigurations><aa:ActionConfiguration><aa:ConfigurationID>7</aa:ConfigurationID><aa:Name>Motion</aa:Name><aa:TemplateToken>com.axis.action.fixed.recording.storage</aa:TemplateToken><aa:Parameters><aa:Parameter Name="stream_options" Value="camera=2&amp;streamprofile=Recording"/><aa:Parameter Name="storage_id" Value="SD_DISK"/><aa:Parameter Name="pre_duration" Value="5000"/><aa:Parameter Name="post_duration" Value="10000"/></aa:Parameters></aa:ActionConfiguration><aa:ActionConfiguration><aa:ConfigurationID>8</aa:ConfigurationID><aa:TemplateToken>com.axis.action.fixed.notification.smtp</aa:TemplateToken></aa:ActionConfiguration></aa:ActionConfigurations></aa:GetActionConfigurationsResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
 		case strings.Contains(s, "AddActionConfiguration"):
@@ -266,12 +265,16 @@ func TestAddListAndRules(t *testing.T) {
 
 	// Saving an existing rule with the same trigger keeps the rule's own filter.
 	fake.soap = nil
-	motion := `{"id":"3","name":"Motion","enabled":true,"condition":"tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY","action":"record","storage":"SD card","channel":"B8A44F000001/2","streamProfile":"","prebuffer":5,"postbuffer":10}`
+	motion := `{"id":"3","name":"Motion","enabled":true,"condition":"tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY","action":"record","storage":"SD card","channel":"B8A44F000001/2","streamProfile":"Recording","prebuffer":5,"postbuffer":10}`
 	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", motion); code != 200 {
 		t.Fatalf("resave rule: %d %s", code, body)
 	}
 	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, "@Name=&#34;zone&#34; and @Value=&#34;2&#34;") {
 		t.Errorf("resaved rule lost its filter:\n%s", all)
+	}
+	// ... its second condition, and its own stream options while the profile is the same.
+	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, ">tns1:Device/tnsaxis:IO/Port<") || !strings.Contains(all, "@Name=&#34;port&#34;") || !strings.Contains(all, "streamprofile=Recording") {
+		t.Errorf("resaved rule lost a condition or its stream options:\n%s", all)
 	}
 
 	// Retention and a cross-site request.

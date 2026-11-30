@@ -15,8 +15,6 @@ export interface StreamStats {
 export interface Player {
   stop(): void
   stats(): StreamStats
-  /** Seconds of video played since the stream started, to resume at the same point after a reconnect. */
-  elapsed(): number
 }
 
 /** "H.264 High 4.1" from an SDP video media description. */
@@ -44,11 +42,11 @@ export function play(
   ws: string,
   rtsp: string,
   offset: number | undefined,
-  on: (event: 'playing' | 'ended' | 'closed') => void,
+  on: (event: 'playing' | 'ended' | 'closed' | 'unsupported') => void,
   scale = 1,
 ): Player {
   let done = false
-  const report = (event: 'playing' | 'ended' | 'closed') => {
+  const report = (event: 'playing' | 'ended' | 'closed' | 'unsupported') => {
     if (!done) on(event)
   }
   const closed = () => report('closed')
@@ -60,9 +58,21 @@ export function play(
   let codec = ''
   let bytes = 0
   pipeline.onSdp = (sdp: any) => {
-    codec = describeCodec(sdp?.media?.find((m: any) => m.type === 'video'))
+    const video = sdp?.media?.find((m: any) => m.type === 'video')
+    codec = describeCodec(video)
+    const name = String(video?.rtpmap?.encodingName ?? '').toUpperCase()
+    if (video && name && name !== 'H264') report('unsupported') // MSE here plays H.264 only
   }
-  pipeline.onSourceOpen = () => el.play().catch(() => undefined)
+  // Played as soon as the source opens. A browser that refuses sound before any click (a remembered
+  // "sound on") gets the picture without sound instead of a stream that never starts.
+  const start = () =>
+    el.play().catch((e) => {
+      if (e?.name === 'NotAllowedError' && !el.muted) {
+        el.muted = true
+        el.play().catch(() => undefined)
+      }
+    })
+  pipeline.onSourceOpen = start
   pipeline.onServerClose = closed
   if (pipeline.rtsp) pipeline.rtsp.onError = closed
   pipeline.ready
@@ -74,12 +84,7 @@ export function play(
     })
     .catch(closed)
 
-  // Played time: currentTime counts from where the stream's media timeline started.
-  let first: number | undefined
-  const playing = () => {
-    if (first === undefined) first = el.currentTime
-    report('playing')
-  }
+  const playing = () => report('playing')
   const ended = () => report('ended')
   el.addEventListener('playing', playing)
   el.addEventListener('ended', ended)
@@ -90,7 +95,7 @@ export function play(
   let idle = 0
   const watchdog = window.setInterval(() => {
     if (el.ended) return
-    if (el.paused && el.readyState >= 2) el.play().catch(() => undefined)
+    if (el.paused && el.readyState >= 2) start()
     if (el.currentTime !== last) {
       last = el.currentTime
       idle = 0
@@ -126,6 +131,5 @@ export function play(
       }
     },
     stats: () => ({ width: el.videoWidth, height: el.videoHeight, fps, kbps, codec }),
-    elapsed: () => (first === undefined ? 0 : Math.max(0, el.currentTime - first)),
   }
 }

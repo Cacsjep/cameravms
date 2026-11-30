@@ -14,10 +14,13 @@ import StreamProfileEdit from './StreamProfileEdit.vue'
 const props = defineProps<{ side: { kind: 'add' | 'device' | 'rule' | 'profile'; deviceId: string; ruleId: string } | null }>()
 
 const admin = store.role === 'admin'
-const close = () => go('config', 'devices')
-// Adding cameras is a dialog over the list; editors slide in beside it.
+const close = () => {
+  store.ruleDraft = null // a rule kept while creating a stream profile is dropped with the panel
+  go('config', 'devices')
+}
+// Adding cameras is a dialog over the list; editors slide in beside it. Both are admin-only.
 const adding = computed(() => admin && props.side?.kind === 'add')
-const panel = computed(() => (props.side && props.side.kind !== 'add' ? props.side : null))
+const panel = computed(() => (admin && props.side && props.side.kind !== 'add' ? props.side : null))
 
 const count = (d: Device) => d.rules.filter((r) => r.enabled).length
 
@@ -26,8 +29,13 @@ function rulesTip(d: Device) {
   return n ? `${n} active recording ${n === 1 ? 'rule' : 'rules'}` : 'No recording rule defined yet'
 }
 
+// Escape closes the panel, but not while typing in a field (that would drop the edits) and not when a
+// control inside already used the key (a list closing).
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && panel.value) close()
+  if (e.key !== 'Escape' || !panel.value || e.defaultPrevented) return
+  const t = e.target
+  if (t instanceof HTMLElement && (t.isContentEditable || t.closest('input, textarea, select'))) return
+  close()
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))

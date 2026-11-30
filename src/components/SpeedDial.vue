@@ -95,7 +95,7 @@ function key(e: KeyboardEvent) {
     class="dial" :class="{ active: dragging }" role="slider" aria-label="Playback speed" :aria-valuenow="SPEEDS[index]" aria-valuemin="0.5" aria-valuemax="8"
     :aria-valuetext="label" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @wheel="wheel"
   >
-    <svg :viewBox="`0 0 ${SIZE} ${SIZE}`" shape-rendering="geometricPrecision" aria-hidden="true">
+    <svg class="ring" :viewBox="`0 0 ${SIZE} ${SIZE}`" shape-rendering="geometricPrecision" aria-hidden="true">
       <path class="reverse" :d="arc(-Math.PI, 0)" />
       <path class="track" :d="arc(0, Math.PI)" />
       <path class="speed" :d="arc(0, angleOf(index))" />
@@ -110,7 +110,8 @@ function key(e: KeyboardEvent) {
 
 <style scoped>
 .dial { position: relative; display: inline-grid; place-items: center; width: 64px; height: 64px; flex: none; cursor: pointer; touch-action: none; }
-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* "ring", not "svg": a scoped svg rule would also hit the play Icon's root svg (a child's root takes the parent's scope). */
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 path { fill: none; stroke-linecap: round; transition: stroke-width 0.15s, stroke 0.15s, opacity 0.15s; }
 .track { stroke: var(--sep); stroke-width: 2; }
 .reverse { stroke: var(--sep); stroke-width: 2; opacity: 0.45; }

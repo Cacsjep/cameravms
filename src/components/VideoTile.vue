@@ -53,12 +53,12 @@ let player: Player | undefined
 let run = 0
 let attempt = 0
 let timer = 0
-// Archive: where a broken stream resumes, so a reconnect does not replay the clip from its start.
-let resumeAt: number | undefined
 // The position last started; pausing at it keeps the picture, a seek while paused shows one new frame.
 let shownAt = ''
 
-const position = computed(() => (props.stream ? [props.stream.ws, props.stream.rtsp, props.stream.offset, props.stream.seq, props.stream.scale].join('|') : ''))
+// What makes a stream start again. The offset is not in it: it follows the playhead, and a (re)start
+// simply begins at the offset of that moment.
+const position = computed(() => (props.stream ? [props.stream.ws, props.stream.rtsp, props.stream.seq, props.stream.scale].join('|') : ''))
 
 function close() {
   run++
@@ -68,8 +68,6 @@ function close() {
 }
 
 function again() {
-  const s = props.stream
-  if (s?.offset !== undefined && player) resumeAt = (resumeAt ?? s.offset) + Math.floor(player.elapsed())
   close()
   emit('state', 'reconnecting')
   timer = window.setTimeout(() => start(true), waits[Math.min(attempt++, waits.length - 1)] * 1000)
@@ -77,10 +75,7 @@ function again() {
 
 function start(retry = false) {
   close()
-  if (!retry) {
-    attempt = 0
-    resumeAt = undefined
-  }
+  if (!retry) attempt = 0
   const s = props.stream
   if (!s || !video.value) return
   if (s.paused && shownAt === position.value) return // paused where it was playing: the picture stays
@@ -91,8 +86,13 @@ function start(retry = false) {
   import('../video')
     .then(({ play }) => {
       if (mine !== run || !video.value) return
-      player = play(video.value, s.ws, s.rtsp, resumeAt ?? s.offset, (event) => {
+      player = play(video.value, s.ws, s.rtsp, s.offset, (event) => {
         if (mine !== run) return
+        if (event === 'unsupported') {
+          close() // no retry: the camera would send the same codec again
+          emit('state', 'unsupported')
+          return
+        }
         if (event === 'closed') return again()
         if (event === 'ended') {
           // A recording played to its end: the playhead moves on to the next one. Live never ends.
@@ -120,7 +120,9 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
-// After render: the element must exist before a stream can start in it.
+// After render: the element must exist before a stream can start in it. A new element (first render)
+// has no picture yet, so a paused stream shows one frame in it.
+watch(video, () => (shownAt = ''))
 watch([position, () => props.stream?.paused, video], () => start(), { flush: 'post', immediate: true })
 onBeforeUnmount(close)
 
@@ -209,13 +211,15 @@ const seed = computed(() => hueOf(props.id))
 </script>
 
 <template>
-  <component
-    :is="selectable ? 'button' : 'div'"
+  <div
     class="tile"
+    :role="selectable ? 'button' : undefined"
+    :tabindex="selectable ? 0 : undefined"
     :class="{ selected, highlighted, empty: !!note && !frozen, frozen, 'menu-open': menu }"
     :style="{ '--h': seed, '--dur': 14 + (seed % 9) + 's', '--ar': aspect || (portrait ? 9 / 16 : 16 / 9) }"
     :aria-pressed="selectable ? !!selected : undefined"
     @click="selectable && emit('pick')"
+    @keydown.enter.space.prevent="selectable && emit('pick')"
     @pointerenter="emit('hover', true)"
     @pointerleave="emit('hover', false)"
   >
@@ -252,7 +256,7 @@ const seed = computed(() => hueOf(props.id))
         </span>
       </span>
     </span>
-  </component>
+  </div>
 </template>
 
 <style scoped>

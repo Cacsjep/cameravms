@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
-import { route } from './router'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { go, route } from './router'
 import { api } from './api'
 import { fail, refresh, store, watchClocks } from './store'
 import Icon from './components/Icon.vue'
@@ -10,18 +10,42 @@ import ConfigViews from './pages/ConfigViews.vue'
 import ConfigGeneral from './pages/ConfigGeneral.vue'
 import ViewEdit from './pages/ViewEdit.vue'
 
+// The first read is retried every 10 s until it works, so a backend that was down at start-up is picked
+// up without a reload. The page is drawn after the first attempt either way (with the failure toast).
+let retry = 0
+async function load() {
+  try {
+    await refresh()
+  } catch (e) {
+    fail(e)
+    retry = window.setTimeout(load, 10_000)
+  }
+  store.ready = true
+}
+
 // The role decides what configuration shows, so it is known before the first page is drawn.
 onMounted(async () => {
   store.role = await api.role()
-  await refresh().catch(fail)
-  store.ready = true
+  await load()
   watchClocks()
 })
+onBeforeUnmount(() => clearTimeout(retry))
+
+// Operators see the Devices and Views lists and General; every editor is admin-only.
+const allowed = (r: string[]) => store.role === 'admin' || r[0] !== 'config' || (r.length <= 2 && (!r[1] || ['devices', 'views', 'general'].includes(r[1])))
+watch(
+  () => [route.value, store.ready, store.role] as const,
+  () => {
+    if (store.ready && !allowed(route.value)) go()
+  },
+  { immediate: true },
+)
 
 const page = computed(() => {
   const [a, b, c, d, e] = route.value
   const key = route.value.join('/')
   if (a !== 'config') return { is: ViewPage, props: {}, key }
+  if (!allowed(route.value)) return { is: ViewPage, props: {}, key: '' } // until go() above lands
   if (b === 'views' && c) return { is: ViewEdit, props: { id: c }, key }
   if (b === 'views') return { is: ConfigViews, props: {}, key }
   if (b === 'general') return { is: ConfigGeneral, props: {}, key }

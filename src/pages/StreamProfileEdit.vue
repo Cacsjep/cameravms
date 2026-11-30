@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { api, type StreamProfile } from '../api'
-import { go } from '../router'
+import { go, route } from '../router'
 import { refresh, store, fail } from '../store'
 import { maxLength, required, useValidation } from '../validate'
 import Field from '../components/Field.vue'
@@ -27,6 +27,13 @@ const v = useValidation({
 })
 
 const back = () => go('config', 'device', props.deviceId, 'rule', props.ruleId)
+
+// The rule kept in store.ruleDraft is only for the way back to it. Left any other way (panel closed,
+// another device, Done), it is dropped so it does not reappear in a later rule editor.
+onBeforeUnmount(() => {
+  const [, b, c, d, e] = route.value
+  if (!(b === 'device' && c === props.deviceId && d === 'rule' && e === props.ruleId)) store.ruleDraft = null
+})
 
 async function create() {
   if (!v.valid.value) return v.touchAll()

@@ -7,7 +7,8 @@ import { fake } from './api'
  * connecting = first picture not there yet, playing = picture running,
  * reconnecting = the stream broke and the pane is trying again (last picture stays, dimmed).
  */
-export type PlayState = 'connecting' | 'playing' | 'reconnecting'
+/** unsupported: the camera sends a codec the browser cannot play (H.265, AV1); not retried. */
+export type PlayState = 'connecting' | 'playing' | 'reconnecting' | 'unsupported'
 
 const states = reactive<Record<string, PlayState>>({})
 const timers: Record<string, number> = {}

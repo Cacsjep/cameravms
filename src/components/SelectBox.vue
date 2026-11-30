@@ -37,14 +37,21 @@ function show() {
   active.value = Math.max(0, items.value.findIndex((o) => o.value === props.modelValue))
   place()
   open.value = true
-  window.addEventListener('scroll', close, true)
+  window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', close)
   nextTick(() => pop.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }))
 }
 
+// Scrolling the page moves the button away from the list, so it closes; scrolling the list itself
+// (wheel, or scrollIntoView on arrow keys) does not.
+function onScroll(e: Event) {
+  if (e.target instanceof Node && pop.value?.contains(e.target)) return
+  close()
+}
+
 function close() {
   open.value = false
-  window.removeEventListener('scroll', close, true)
+  window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', close)
 }
 onBeforeUnmount(close)

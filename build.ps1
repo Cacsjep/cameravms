@@ -23,6 +23,6 @@ Write-Host "2/2 ACAP ($Arch, SDK $Sdk)"
 # this folder; everything the backend does not need stays out of it.
 if (Test-Path build) { Get-ChildItem build -Filter *.eap | Remove-Item }
 goxisbuilder -dockerfile ./Dockerfile -appdir backend -sdk $Sdk -arch $Arch -upx=false `
-  -ignore '.git .env node_modules src dist build public _to_delete backend/localdata backend/dev.json'
+  -ignore '.git .env node_modules src dist build public backend/localdata backend/dev.json'
 if ($LASTEXITCODE) { throw 'goxisbuilder failed' }
 Get-ChildItem build -Filter *.eap | ForEach-Object { Write-Host "Built $($_.FullName)" }

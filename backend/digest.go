@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -45,6 +46,14 @@ func (e *statusError) Error() string {
 // axisRealm matches the login realm of an Axis device, "AXIS_" and its serial number (OADM AxisRealm.cs).
 var axisRealm = regexp.MustCompile(`realm\s*=\s*"?AXIS_([0-9A-Fa-f]{12})(?:[^0-9A-Za-z]|$)`)
 
+// cameraError is one of the errors above with the transport error behind it. Its text is only the
+// plain sentence: Go's transport errors name the URL and the dialled address, and answers reach
+// operators, who must not learn camera addresses. errors.Is still finds both.
+type cameraError struct{ kind, cause error }
+
+func (e *cameraError) Error() string   { return e.kind.Error() }
+func (e *cameraError) Unwrap() []error { return []error{e.kind, e.cause} }
+
 // classify maps a transport error to one of the errors above.
 func classify(err error) error {
 	if err == nil || errors.Is(err, errAuth) {
@@ -55,11 +64,15 @@ func classify(err error) error {
 	var host x509.HostnameError
 	var invalid x509.CertificateInvalidError
 	if errors.As(err, &certErr) || errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &invalid) {
-		return fmt.Errorf("%w: %v", errCert, err)
+		return &cameraError{errCert, err}
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
-		return fmt.Errorf("%w: %w", errOffline, err)
+		return &cameraError{errOffline, err}
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &cameraError{errOffline, err} // any other transport failure: no answer, without the URL
 	}
 	return err
 }
@@ -163,10 +176,73 @@ type camera struct {
 	verify  bool // check the HTTPS certificate
 	// strict: a camera not added yet. The password is only sent after a 401 whose realm is an Axis one.
 	strict bool
+	// serial of a stored camera: a 401 must carry its realm AXIS_<serial> before the password is sent
+	// again, so a device that took over the address (DHCP) never gets it.
+	serial string
 
 	mu    sync.Mutex
 	ch    *challenge
 	basic bool // the camera offered only Basic login (AXIS OS 12 over HTTPS can); never used over plain HTTP
+	// refusedUntil: the stored account was refused. No request is sent before then (spec: no retries, so
+	// the camera does not lock the account); changing the account makes a new camera and clears it.
+	refusedUntil time.Time
+	// relogin fetches the host camera's service account again after a refusal (it can change).
+	relogin func() (user, pass string, err error)
+	// guarded: System.PreventDoSAttack is on; sent holds recent requests per method and URL for pace.
+	guarded bool
+	sent    map[string][]time.Time
+}
+
+// refusedFor is how long a refused stored account is left alone before one more try.
+const refusedFor = 10 * time.Minute
+
+// A camera with System.PreventDoSAttack on blocks a client for minutes after about five equal requests
+// in 30 seconds. For such a camera (guarded) the backend waits instead of sending a fifth.
+const (
+	paceWindow = 30 * time.Second
+	paceBudget = 4
+)
+
+func (c *camera) setGuarded(on bool) {
+	c.mu.Lock()
+	c.guarded = on
+	c.mu.Unlock()
+}
+
+// pace waits, if needed, until one more request for url keeps the camera under its limit, and books it.
+func (c *camera) pace(ctx context.Context, url string) error {
+	for {
+		c.mu.Lock()
+		// The host camera is not paced: its requests come over the loopback address, and bursts there
+		// were never blocked on 10.0.0.48 (which has the protection on).
+		if !c.guarded || c.local {
+			c.mu.Unlock()
+			return nil
+		}
+		if c.sent == nil {
+			c.sent = map[string][]time.Time{}
+		}
+		now := time.Now()
+		kept := c.sent[url][:0]
+		for _, t := range c.sent[url] {
+			if now.Sub(t) < paceWindow {
+				kept = append(kept, t)
+			}
+		}
+		c.sent[url] = kept
+		if len(kept) < paceBudget {
+			c.sent[url] = append(kept, now)
+			c.mu.Unlock()
+			return nil
+		}
+		wait := kept[0].Add(paceWindow).Sub(now) + 50*time.Millisecond
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return &cameraError{errOffline, ctx.Err()}
+		case <-time.After(wait):
+		}
+	}
 }
 
 func (c *camera) scheme() string {
@@ -203,6 +279,7 @@ func (c *camera) client() *http.Client {
 	t := transports.m[c.verify]
 	if t == nil {
 		t = &http.Transport{
+			Proxy:                 nil,                                        // never through a proxy: the cameras are on the local network
 			TLSClientConfig:       &tls.Config{InsecureSkipVerify: !c.verify}, //nolint:gosec // see tlsConfig
 			MaxIdleConnsPerHost:   2,
 			IdleConnTimeout:       60 * time.Second,
@@ -212,16 +289,17 @@ func (c *camera) client() *http.Client {
 		}
 		transports.m[c.verify] = t
 	}
-	return &http.Client{Transport: t}
+	// Redirects are not followed: Go would carry the Authorization header along, also from https to http.
+	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // authHeader returns the Authorization value for a request, or "" when no challenge is known yet.
 func (c *camera) authHeader(method, uri string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.local {
 		return "Basic " + basic(c.user, c.pass)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.basic {
 		return "Basic " + basic(c.user, c.pass)
 	}
@@ -252,7 +330,16 @@ func (c *camera) learn(h http.Header) bool {
 
 // do sends one request and answers the 401 challenge once. The caller closes the body.
 func (c *camera) do(ctx context.Context, method, path string, body []byte, contentType string) (*http.Response, error) {
+	c.mu.Lock()
+	refused := time.Now().Before(c.refusedUntil)
+	c.mu.Unlock()
+	if refused {
+		return nil, errAuth
+	}
 	for attempt := 0; ; attempt++ {
+		if err := c.pace(ctx, method+" "+path); err != nil {
+			return nil, err
+		}
 		req, err := http.NewRequestWithContext(ctx, method, c.scheme()+"://"+c.hostPort()+path, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
@@ -277,10 +364,27 @@ func (c *camera) do(ctx context.Context, method, path string, body []byte, conte
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		resp.Body.Close()
-		if c.strict && attempt == 0 && !axisRealm.MatchString(strings.Join(resp.Header.Values("WWW-Authenticate"), ", ")) {
+		realm := axisRealm.FindStringSubmatch(strings.Join(resp.Header.Values("WWW-Authenticate"), ", "))
+		if c.strict && attempt == 0 && realm == nil {
 			return nil, errNotAxis
 		}
+		if !c.local && c.serial != "" && (realm == nil || !strings.EqualFold(realm[1], c.serial)) {
+			return nil, errNotAxis // not this camera any more: its password stays here
+		}
+		if c.local && attempt == 0 && c.relogin != nil {
+			if user, pass, err := c.relogin(); err == nil { // the service account may have changed
+				c.mu.Lock()
+				c.user, c.pass = user, pass
+				c.mu.Unlock()
+				continue
+			}
+		}
 		if attempt > 0 || c.local || !c.learn(resp.Header) {
+			if !c.strict && !c.local {
+				c.mu.Lock()
+				c.refusedUntil = time.Now().Add(refusedFor)
+				c.mu.Unlock()
+			}
 			return nil, errAuth
 		}
 	}

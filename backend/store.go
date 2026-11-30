@@ -66,7 +66,11 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, &st.s); err != nil {
-		return nil, err
+		// A power cut while saving can leave a broken file: start from the copy before the last save.
+		bak, berr := os.ReadFile(path + ".bak")
+		if berr != nil || json.Unmarshal(bak, &st.s) != nil {
+			return nil, err
+		}
 	}
 	return st, nil
 }
@@ -99,12 +103,36 @@ func (st *store) update(change func(*state) error) error {
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeSynced(tmp, data); err != nil {
 		return err
+	}
+	if old, err := os.ReadFile(st.path); err == nil && json.Valid(old) {
+		_ = writeSynced(st.path+".bak", old) // the copy openStore falls back to
 	}
 	if err := os.Rename(tmp, st.path); err != nil {
 		return err
 	}
+	if dir, err := os.Open(filepath.Dir(st.path)); err == nil { // make the rename itself durable
+		_ = dir.Sync()
+		dir.Close()
+	}
 	st.s = next
 	return nil
+}
+
+// writeSynced writes a file and flushes it to the flash before returning.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

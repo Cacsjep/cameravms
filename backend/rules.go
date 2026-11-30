@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -326,19 +327,37 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	if rule.Action == "record-while-active" && cond.Item == "" {
 		return fmt.Errorf("%q has no state to hold a recording: pick \"Record video\" or another trigger", cond.Label)
 	}
-	// A rule made in the camera's interface can limit its trigger, e.g. to one schedule or one input port.
-	// That filter is kept while the trigger stays the same; a new trigger gets the plain "is active" one.
+	// Replacing a rule keeps what the editor does not show. A rule made in the camera's interface can limit
+	// its trigger (one schedule, one input port), have more conditions, and record with stream options of
+	// its own; all of that stays as long as the trigger, respectively the stream profile, is unchanged.
+	var old *actionRule
+	var oldCfg actionConfig
+	var rules []actionRule
+	if rule.ID != "" {
+		var configs map[string]actionConfig
+		if rules, configs, err = c.actionRules(ctx); err == nil {
+			for i := range rules {
+				if rules[i].ID == rule.ID {
+					old, oldCfg = &rules[i], configs[rules[i].Action]
+				}
+			}
+		}
+	}
 	filter := ""
 	if cond.Item != "" {
 		filter = `boolean(//SimpleItem[@Name="` + cond.Item + `" and @Value="1"])`
 	}
-	if rule.ID != "" {
-		if rules, _, err := c.actionRules(ctx); err == nil {
-			for _, r := range rules {
-				if topic, f := r.trigger(); r.ID == rule.ID && topic == cond.Topic && f != "" {
-					filter = f
-				}
+	var extra []ruleCondition // the old rule's other conditions
+	if old != nil {
+		topic, f := old.trigger()
+		if topic == cond.Topic && f != "" {
+			filter = f
+		}
+		for i, oc := range old.Conditions {
+			if strings.TrimSpace(old.StartTopic) == "" && i == 0 {
+				continue // that one was the trigger
 			}
+			extra = append(extra, ruleCondition{Topic: strings.TrimSpace(oc.Topic), Limit: strings.TrimSpace(oc.Limit)})
 		}
 	}
 	camera := "1"
@@ -351,6 +370,12 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	} else {
 		opts += "&videocodec=h264"
 	}
+	if old != nil {
+		if q, err := url.ParseQuery(oldCfg.param("stream_options")); err == nil && q.Get("streamprofile") == rule.StreamProfile {
+			q.Set("camera", camera) // same profile: keep the rule's own options (resolution, fps, ...)
+			opts = q.Encode()
+		}
+	}
 	template, post := templateFixed, rule.Postbuffer
 	if rule.Action == "record-while-active" {
 		template, post = templateUnlimited, 0
@@ -359,11 +384,20 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	param := func(name, value string) string {
 		return `<aa:Parameter Name="` + name + `" Value="` + esc(value) + `"/>`
 	}
+	params := param("stream_options", opts) + param("storage_id", storageID) +
+		param("pre_duration", strconv.Itoa(rule.Prebuffer*1000)) + param("post_duration", strconv.Itoa(post*1000))
+	if old != nil && oldCfg.Template == template {
+		for _, op := range oldCfg.Params { // parameters this app does not edit stay as they were
+			switch op.Name {
+			case "stream_options", "storage_id", "pre_duration", "post_duration":
+			default:
+				params += param(op.Name, op.Value)
+			}
+		}
+	}
 	config := `<aa:AddActionConfiguration xmlns:aa="` + nsAction + `"><aa:NewActionConfiguration>` +
 		`<aa:Name>` + esc(rule.Name) + `</aa:Name><aa:TemplateToken>` + template + `</aa:TemplateToken><aa:Parameters>` +
-		param("stream_options", opts) + param("storage_id", storageID) +
-		param("pre_duration", strconv.Itoa(rule.Prebuffer*1000)) + param("post_duration", strconv.Itoa(post*1000)) +
-		`</aa:Parameters></aa:NewActionConfiguration></aa:AddActionConfiguration>`
+		params + `</aa:Parameters></aa:NewActionConfiguration></aa:AddActionConfiguration>`
 	data, err := c.soap(ctx, config)
 	if err != nil {
 		return err
@@ -374,13 +408,24 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	if err := xml.Unmarshal(data, &added); err != nil || added.ID == "" {
 		return errors.New("the camera did not return the new action's id")
 	}
-	event := `<wsnt:TopicExpression Dialect="http://docs.oasis-open.org/wsn/t-1/TopicExpression/Concrete">` + esc(cond.Topic) + `</wsnt:TopicExpression>`
-	if filter != "" {
-		event += `<wsnt:MessageContent Dialect="http://www.onvif.org/ver10/tev/messageContentFilter/ItemFilter">` + esc(filter) + `</wsnt:MessageContent>`
+	eventXML := func(topic, limit string) string {
+		e := `<wsnt:TopicExpression Dialect="http://docs.oasis-open.org/wsn/t-1/TopicExpression/Concrete">` + esc(topic) + `</wsnt:TopicExpression>`
+		if limit != "" {
+			e += `<wsnt:MessageContent Dialect="http://www.onvif.org/ver10/tev/messageContentFilter/ItemFilter">` + esc(limit) + `</wsnt:MessageContent>`
+		}
+		return e
 	}
-	when := `<aa:Conditions><aa:Condition>` + event + `</aa:Condition></aa:Conditions>`
+	event := eventXML(cond.Topic, filter)
+	conditions := ""
+	for _, x := range extra {
+		conditions += `<aa:Condition>` + eventXML(x.Topic, x.Limit) + `</aa:Condition>`
+	}
+	when := `<aa:Conditions><aa:Condition>` + event + `</aa:Condition>` + conditions + `</aa:Conditions>`
 	if template == templateFixed {
 		when = `<aa:StartEvent>` + event + `</aa:StartEvent>`
+		if conditions != "" {
+			when += `<aa:Conditions>` + conditions + `</aa:Conditions>`
+		}
 	}
 	add := `<aa:AddActionRule xmlns:aa="` + nsAction + `" xmlns:wsnt="` + nsWSNT + `" xmlns:tns1="` + nsONVIF + `" xmlns:tnsaxis="` + nsAxis + `"><aa:NewActionRule>` +
 		`<aa:Name>` + esc(rule.Name) + `</aa:Name><aa:Enabled>` + strconv.FormatBool(rule.Enabled) + `</aa:Enabled>` + when +
@@ -390,21 +435,34 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 		_, _ = c.soap(ctx, `<aa:RemoveActionConfiguration xmlns:aa="`+nsAction+`"><aa:ConfigurationID>`+added.ID+`</aa:ConfigurationID></aa:RemoveActionConfiguration>`)
 		return err
 	}
-	// The new rule is in place; now the old one can go.
+	// The new rule is in place; now the old one can go. If that fails the save still succeeded: an error
+	// here would make the user save again and add a third rule. The old one is in the log.
 	if rule.ID != "" {
-		return c.deleteRule(ctx, rule.ID)
+		if err := c.deleteRuleIn(ctx, rule.ID, rules); err != nil {
+			log.Printf("rule %s replaced, but the old rule could not be removed: %v", rule.ID, err)
+		}
 	}
 	return nil
 }
 
+// ruleCondition is one more condition of a rule, kept when the rule is replaced.
+type ruleCondition struct{ Topic, Limit string }
+
 // deleteRule removes a rule and its action configuration.
 func (c *camera) deleteRule(ctx context.Context, id string) error {
+	return c.deleteRuleIn(ctx, id, nil)
+}
+
+// deleteRuleIn is deleteRule with the camera's rules already read (nil reads them).
+func (c *camera) deleteRuleIn(ctx context.Context, id string, rules []actionRule) error {
 	if _, err := strconv.Atoi(id); err != nil {
 		return errors.New("not a rule id")
 	}
-	rules, _, err := c.actionRules(ctx)
-	if err != nil {
-		return err
+	if rules == nil {
+		var err error
+		if rules, _, err = c.actionRules(ctx); err != nil {
+			return err
+		}
 	}
 	action := ""
 	uses := 0
@@ -425,7 +483,8 @@ func (c *camera) deleteRule(ctx context.Context, id string) error {
 		return err
 	}
 	if uses == 1 {
-		_, err = c.soap(ctx, `<aa:RemoveActionConfiguration xmlns:aa="`+nsAction+`"><aa:ConfigurationID>`+html.EscapeString(action)+`</aa:ConfigurationID></aa:RemoveActionConfiguration>`)
+		_, err := c.soap(ctx, `<aa:RemoveActionConfiguration xmlns:aa="`+nsAction+`"><aa:ConfigurationID>`+html.EscapeString(action)+`</aa:ConfigurationID></aa:RemoveActionConfiguration>`)
+		return err
 	}
-	return err
+	return nil
 }

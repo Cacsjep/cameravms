@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Segment } from '../api'
+import { segEnd } from '../store'
 
 export interface Track {
   id: string
@@ -36,10 +37,10 @@ const pct = (t: number) => ((t - from.value) / props.span) * 100
 function visible(track: Track) {
   const to = from.value + props.span
   return track.segments
-    .filter((s) => s.end > from.value && s.start < to)
+    .filter((s) => segEnd(s) > from.value && s.start < to)
     .map((s) => {
       const l = Math.max(0, pct(s.start))
-      const r = Math.min(100, pct(s.end))
+      const r = Math.min(100, pct(segEnd(s)))
       return { left: l + '%', width: `max(2px, ${r - l}%)`, kind: s.kind }
     })
 }

@@ -26,13 +26,11 @@ import {
   mdiInfinity,
   mdiKeyOutline,
   mdiMagnify,
-  mdiNas,
   mdiPause,
   mdiPlay,
   mdiPlus,
   mdiRecordCircleOutline,
   mdiRefresh,
-  mdiSd,
   mdiSkipNext,
   mdiSkipPrevious,
   mdiTagOutline,
@@ -49,7 +47,7 @@ import {
   mdiMagnifyMinusOutline,
 } from '@mdi/js'
 
-type IconName = 'config' | 'views' | 'plus' | 'close' | 'trash' | 'back' | 'chevron' | 'down' | 'eye' | 'eye-off' | 'sd' | 'share' | 'clock' | 'infinity' | 'rec' | 'warn' | 'check' | 'pause' | 'play' | 'prev' | 'next' | 'camera' | 'search' | 'refresh' | 'theme' | 'aspect' | 'grid' | 'tag' | 'web' | 'user' | 'key' | 'spinner' | 'lock' | 'open' | 'info' | 'snapshot' | 'sound' | 'mute' | 'more' | 'up' | 'home' | 'preset' | 'zoom-in' | 'zoom-out' | 'rewind' | 'forward'
+type IconName = 'config' | 'views' | 'plus' | 'close' | 'trash' | 'back' | 'chevron' | 'down' | 'eye' | 'eye-off' | 'clock' | 'infinity' | 'rec' | 'warn' | 'check' | 'pause' | 'play' | 'prev' | 'next' | 'camera' | 'search' | 'refresh' | 'theme' | 'aspect' | 'grid' | 'tag' | 'web' | 'user' | 'key' | 'spinner' | 'lock' | 'open' | 'info' | 'snapshot' | 'sound' | 'mute' | 'more' | 'up' | 'home' | 'preset' | 'zoom-in' | 'zoom-out' | 'rewind' | 'forward'
 
 const paths: Record<IconName, string> = {
   config: mdiTune,
@@ -62,8 +60,6 @@ const paths: Record<IconName, string> = {
   down: mdiChevronDown,
   eye: mdiEyeOutline,
   'eye-off': mdiEyeOffOutline,
-  sd: mdiSd,
-  share: mdiNas,
   clock: mdiClockOutline,
   infinity: mdiInfinity,
   rec: mdiRecordCircleOutline,
@@ -100,7 +96,7 @@ const paths: Record<IconName, string> = {
   'zoom-out': mdiMagnifyMinusOutline,
 }
 // Icons that sit inside text lines and fields are a little smaller than the ones in buttons.
-const small: IconName[] = ['eye', 'eye-off', 'sd', 'share', 'clock', 'infinity', 'rec', 'warn', 'search', 'refresh', 'tag', 'web', 'user', 'key']
+const small: IconName[] = ['eye', 'eye-off', 'clock', 'infinity', 'rec', 'warn', 'search', 'refresh', 'tag', 'web', 'user', 'key']
 
 const props = defineProps<{ name: IconName; size?: number }>()
 const px = () => props.size ?? (small.includes(props.name) ? 18 : 20)

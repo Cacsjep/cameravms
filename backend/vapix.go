@@ -94,6 +94,7 @@ type Segment struct {
 	Kind        string `json:"kind"` // continuous | event
 	RecordingID string `json:"recordingId"`
 	DiskID      string `json:"diskId"`
+	Open        bool   `json:"open,omitempty"` // still being written; End is the time of the answer
 }
 
 // ---- Device information ----

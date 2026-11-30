@@ -5,6 +5,8 @@ export interface Segment {
   /** The camera's recording and the disk it is on; playback and export need them. */
   recordingId?: string
   diskId?: string
+  /** Still being written: it lasts until now, not until `end` (the time of the answer). */
+  open?: boolean
 }
 
 /** One enabled view area of a camera: a sensor, an extra view area, or a quad / group view. */

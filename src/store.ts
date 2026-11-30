@@ -64,16 +64,20 @@ export async function pollDevices() {
   }
 }
 
-/** Reads a channel's recordings. A failed read is not kept, so the next call tries again. */
+/** Reads a channel's recordings. A failed read keeps what was there; one that never worked is read again. */
 export async function loadRecordings(channelId: string, force = false) {
   if (!force && store.recordings[channelId]) return
   try {
     store.recordings[channelId] = await api.recordings(channelId)
   } catch {
-    if (!store.recordings[channelId]) store.recordings[channelId] = []
+    if (store.recordings[channelId]) return
+    store.recordings[channelId] = []
     setTimeout(() => delete store.recordings[channelId], 0) // shown empty now, read again next time
   }
 }
+
+/** Where a recording ends: now for one that is still being written. */
+export const segEnd = (s: Segment) => (s.open ? Math.max(s.end, Date.now()) : s.end)
 
 export interface Tile {
   channel: Channel

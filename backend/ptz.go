@@ -198,16 +198,23 @@ func (c *camera) ptz(ctx context.Context, query string) (string, error) {
 // ptzSources lists the channels (1-based) with PTZ of a camera with n channels, from its Properties.PTZ
 // and PTZ.ImageSource parameters (read by the caller in one param.cgi call: AXIS OS counts requests per
 // path, whatever the query). A video source whose PTZ.ImageSource.I#.PTZEnabled is false has none.
-func ptzSources(p map[string]string, n int) []int {
+func ptzSources(p map[string]string, channels []Channel) []int {
 	out := []int{}
 	if !strings.EqualFold(p["Properties.PTZ.PTZ"], "yes") || isRemotePtzOnly(p["Properties.PTZ.DriverModeList"]) {
 		return out
 	}
-	for i := range max(n, 1) {
-		if v, ok := p[fmt.Sprintf("PTZ.ImageSource.I%d.PTZEnabled", i)]; ok && strings.EqualFold(v, "false") {
+	if len(channels) == 0 {
+		channels = []Channel{{Index: 1}}
+	}
+	for i, c := range channels {
+		n := c.Index
+		if n <= 0 {
+			n = i + 1
+		}
+		if v, ok := p[fmt.Sprintf("PTZ.ImageSource.I%d.PTZEnabled", n-1)]; ok && strings.EqualFold(v, "false") {
 			continue
 		}
-		out = append(out, i+1)
+		out = append(out, n)
 	}
 	return out
 }
@@ -334,10 +341,15 @@ func (r ptzRequest) query() (string, error) {
 
 // ptzChannel reads the channel of a request and checks the device has it.
 func ptzChannel(d storedDevice, ch int) error {
-	if ch < 1 || ch > max(len(d.Channels), 1) {
-		return errors.New("the camera has no such view")
+	if ch == 1 && len(d.Channels) == 0 {
+		return nil
 	}
-	return nil
+	for i, c := range d.Channels {
+		if c.Index == ch || (c.Index <= 0 && i+1 == ch) {
+			return nil
+		}
+	}
+	return errors.New("the camera has no such view")
 }
 
 func ptzFail(w http.ResponseWriter, err error) {

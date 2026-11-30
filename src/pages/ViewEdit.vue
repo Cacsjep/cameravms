@@ -16,8 +16,9 @@ const MAX_TILES = 6
 
 interface Rect { x: number; y: number; w: number; h: number }
 
+// An id the backend does not know is a new view: it is created by the first Save, not before.
 const found = store.views.find((v) => v.id === props.id)
-const name = ref(found?.name ?? '')
+const name = ref(found?.name ?? 'New view')
 const tiles = reactive<Placed[]>(found ? found.tiles.map((t) => ({ ...t })) : [])
 const sel = ref<string | null>(null)
 const canvas = ref<HTMLElement>()
@@ -169,6 +170,7 @@ async function save() {
 }
 
 async function removeView() {
+  if (!found) return go('config', 'views') // never saved: nothing to delete
   if (!armed.value) {
     armed.value = true
     setTimeout(() => (armed.value = false), 3000)
@@ -219,7 +221,7 @@ async function removeView() {
       </div>
     </div>
     <div class="notch tl"><button class="pill" @click="go('config', 'views')"><Icon name="back" />Views</button></div>
-    <div class="notch tr"><button class="pill icon danger" :class="{ armed }" :aria-label="armed ? 'Press again to delete the view' : 'Delete view'" @click="removeView"><Icon :name="armed ? 'check' : 'trash'" /></button></div>
+    <div class="notch tr"><button class="pill icon danger" :class="{ armed }" :aria-label="!found ? 'Discard view' : armed ? 'Press again to delete the view' : 'Delete view'" @click="removeView"><Icon :name="armed ? 'check' : 'trash'" /></button></div>
     <div class="notch bc"><button class="pill primary" :disabled="!!nameError || !!tilesError" @click="save">Save</button></div>
   </div>
 </template>

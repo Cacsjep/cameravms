@@ -1,8 +1,13 @@
+<script lang="ts">
+// Kept while the app runs, so coming back from Configuration finds the same mode, page, time and speed.
+const kept = { mode: 'live' as 'live' | 'archive', playhead: 0, playing: true, speed: 1, span: 0, screenIndex: 0 }
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, fake, streamUrl, type Placed } from '../api'
 import { go } from '../router'
-import { allTiles, deviceProblem, fail, pollDevices, isPortrait, loadRecordings, store, usable, type Tile } from '../store'
+import { allTiles, deviceProblem, fail, pollDevices, isPortrait, loadRecordings, segEnd, store, usable, type Tile } from '../store'
 import { connect, drop, playState, setState } from '../player'
 import { settings } from '../settings'
 import Icon from '../components/Icon.vue'
@@ -14,19 +19,22 @@ import SpeedDial from '../components/SpeedDial.vue'
 
 const HOUR = 3_600_000
 
-const mode = ref<'live' | 'archive'>('live')
+const mode = ref(kept.mode)
 const now = ref(Date.now())
-const playhead = ref(Date.now() - 2 * HOUR)
-const playing = ref(true)
+const playhead = ref(kept.playhead || Date.now() - 2 * HOUR)
+const playing = ref(kept.playing)
 /** Archive playback speed, set on the ring around the play button. */
-const speed = ref(1)
+const speed = ref(kept.speed)
 const range = ref<{ from: number; to: number } | null>(null)
-const span = ref(24 * HOUR)
+const span = ref(kept.span || 24 * HOUR)
 // Export is a mode: press Export, mark the range, press Export again.
 const marking = ref(false)
 const selected = ref<string[]>([])
 const hover = ref<string | null>(null)
-const screenIndex = ref(0)
+const screenIndex = ref(kept.screenIndex)
+watch([mode, playhead, playing, speed, span, screenIndex], () => {
+  Object.assign(kept, { mode: mode.value, playhead: playhead.value, playing: playing.value, speed: speed.value, span: span.value, screenIndex: screenIndex.value })
+})
 const toast = ref('')
 const menu = ref(false)
 const picking = ref(false)
@@ -109,11 +117,11 @@ function reloadRecordings() {
 const tracks = computed(() => tiles.value.map((t) => ({ id: t.channel.id, name: t.channel.name, segments: store.recordings[t.channel.id] ?? [] })))
 
 function hasFootage(id: string, t: number) {
-  return (store.recordings[id] ?? []).some((s) => s.start <= t && s.end >= t)
+  return (store.recordings[id] ?? []).some((s) => s.start <= t && segEnd(s) >= t)
 }
 function segmentAt(id: string, t: number) {
   const list = (store.recordings[id] ?? []).filter((s) => s.recordingId)
-  return list.find((s) => s.start <= t && t < s.end) ?? list.find((s) => s.start <= t && s.end >= t)
+  return list.find((s) => s.start <= t && t < segEnd(s)) ?? list.find((s) => s.start <= t && segEnd(s) >= t)
 }
 
 // What a pane shows instead of (or over) its picture. Order matters: a camera problem hides everything else.
@@ -124,9 +132,11 @@ function note(t: Tile): Note | undefined {
   if (mode.value === 'archive') {
     if (!t.device.disks.some(usable)) return { text: 'No storage', status: 'warn' }
     if (!hasFootage(t.channel.id, playhead.value)) return { text: 'No recording' }
+    if (state === 'unsupported') return { text: 'Codec not supported', status: 'warn' }
     if (state === 'reconnecting') return { text: 'Reconnecting…', status: 'loading', frozen: true }
     return state === 'playing' ? undefined : { text: 'Loading…', status: 'loading' }
   }
+  if (state === 'unsupported') return { text: 'Codec not supported', status: 'warn' }
   if (state === 'connecting') return { text: 'Connecting…', status: 'loading' }
   if (state === 'reconnecting') return { text: 'Reconnecting…', status: 'loading', frozen: true }
   return undefined
@@ -136,10 +146,9 @@ function note(t: Tile): Note | undefined {
 watch([tiles, mode], () => tiles.value.forEach((t) => connect(t.channel.id)), { immediate: true })
 // Real video. Live asks the camera for H.264, with the stream profile and sound picked on the tile.
 // Archive plays the recording at `streamAt`: the playhead while it runs, the settled position after a
-// seek. The stream starts where the last seek put it (`anchor`) when that lies in this recording,
-// otherwise at the recording's start: the playhead ran into it. So a tile restarts only on a seek or a
-// new recording, never while the playhead simply runs on, and not for every step of a drag.
-const anchor = ref(playhead.value)
+// seek. `offset` always says where that is inside the recording, but a tile only (re)starts for a new
+// recording, a seek or resume (`seq`), a speed change, sound, or the tab coming back, and then starts
+// right there; it never restarts while the playhead simply runs on, nor for every step of a drag.
 const streamAt = ref(playhead.value)
 const seq = ref(0)
 const hidden = ref(document.hidden)
@@ -159,11 +168,10 @@ function stream(t: Tile) {
   }
   const seg = segmentAt(t.channel.id, streamAt.value)
   if (!seg) return undefined
-  const from = anchor.value >= seg.start && anchor.value <= seg.end ? anchor.value : seg.start
   return {
     ws,
     rtsp: `${media}?recordingid=${encodeURIComponent(seg.recordingId!)}&audio=${audio}`,
-    offset: Math.max(0, Math.floor((from - seg.start) / 1000)),
+    offset: Math.max(0, Math.floor((streamAt.value - seg.start) / 1000)),
     paused: !playing.value,
     seq: seq.value,
     scale: speed.value,
@@ -198,24 +206,17 @@ function skipGap() {
     .sort((a, b) => a - b)[0]
   if (next !== undefined && next < now.value) {
     playhead.value = next
-    anchor.value = next
     streamAt.value = next
   }
 }
-// A new speed restarts the streams where the playhead stands, asking the camera for that speed.
-watch(speed, () => {
-  anchor.value = playhead.value
+// A new speed (it is in the stream) and resuming restart the streams where the playhead stands.
+watch(speed, () => (streamAt.value = playhead.value))
+watch(playing, (on) => {
+  if (!on) return
   streamAt.value = playhead.value
   seq.value++
 })
-// Resuming continues from where the playhead stands now.
-watch(playing, (on) => {
-  if (!on) return
-  anchor.value = playhead.value
-  streamAt.value = playhead.value
-})
 watch(mode, (m) => {
-  anchor.value = playhead.value
   streamAt.value = playhead.value
   if (m === 'archive') reloadRecordings()
 })
@@ -229,7 +230,6 @@ function seek(t: number) {
   clearTimeout(seekTimer)
   seekTimer = window.setTimeout(() => {
     seekTimer = 0
-    anchor.value = t
     streamAt.value = t
     seq.value++
   }, 300)
@@ -244,6 +244,7 @@ function videoReady() {
 }
 function onVisibility() {
   hidden.value = document.hidden // streams close while the tab is hidden and reopen when it shows
+  if (!hidden.value) streamAt.value = playhead.value
 }
 
 // Clock: live follows wall time; archive advances the playhead while playing.

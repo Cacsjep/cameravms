@@ -259,9 +259,9 @@ func containsIP(list []net.IP, ip net.IP) bool {
 // ---- Merging, choosing the address ----
 
 type candidate struct {
-	ips                           []net.IP
-	serial, model, name, host, fw string
-	via                           map[string]bool
+	ips                       []net.IP
+	serial, model, name, host string
+	via                       map[string]bool
 }
 
 // merge joins WS-Discovery and mDNS answers that share an address, or a serial.

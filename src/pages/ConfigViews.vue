@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { api } from '../api'
 import { go } from '../router'
-import { allTiles, refresh, store, fail } from '../store'
+import { allTiles, store } from '../store'
 import Icon from '../components/Icon.vue'
 import ConfigTabs from '../components/ConfigTabs.vue'
 
@@ -11,15 +10,9 @@ function names(ids: string[]) {
   return ids.map((id) => allTiles.value.find((t) => t.channel.id === id)?.channel.name).filter(Boolean).join(', ') || 'No cameras'
 }
 
-async function add() {
-  const id = 'v' + Date.now().toString(36)
-  try {
-    await api.saveView({ id, name: 'New view', tiles: [] })
-    await refresh()
-    go('config', 'views', id)
-  } catch (e) {
-    fail(e)
-  }
+// A new view exists only in the editor until its first Save; leaving it before that leaves nothing behind.
+function add() {
+  go('config', 'views', 'v' + Date.now().toString(36))
 }
 </script>
 

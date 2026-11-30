@@ -42,6 +42,16 @@ func (s *server) findLocal() {
 		user, pass, err := serviceAccount(context.Background())
 		if err == nil {
 			cam := &camera{address: localAddress, user: user, pass: pass, local: true}
+			// The service account can change (an app update, a reset): a refused request asks D-Bus again,
+			// at most once a minute.
+			var last time.Time
+			cam.relogin = func() (string, string, error) {
+				if time.Since(last) < time.Minute {
+					return "", "", errAuth
+				}
+				last = time.Now()
+				return serviceAccount(context.Background())
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			info, ierr := cam.info(ctx)
 			var areas []viewArea

@@ -13,7 +13,6 @@ import TriggerPicker from '../components/TriggerPicker.vue'
 const props = defineProps<{ deviceId: string; ruleId: string }>()
 
 const device = computed(() => store.devices.find((d) => d.id === props.deviceId))
-const isNew = props.ruleId === 'new'
 const toDevice = () => go('config', 'device', props.deviceId, 'edit')
 
 function initial(): Rule {
@@ -24,10 +23,11 @@ function initial(): Rule {
   if (existing) return JSON.parse(JSON.stringify(existing))
   return {
     id: '', name: '', enabled: true, condition: d.conditions[0]?.id ?? '', action: 'record',
-    storage: d.disks.find(usable)?.name ?? '', channel: d.channels[0].id, streamProfile: '', prebuffer: 3, postbuffer: 8,
+    storage: d.disks.find(usable)?.name ?? '', channel: d.channels[0]?.id ?? d.id + '/1', streamProfile: '', prebuffer: 3, postbuffer: 8,
   }
 }
 
+// A rule that no longer exists on the camera opens as a new one (id ''): saving creates it again.
 const rule = reactive<Rule>(device.value ? initial() : ({} as Rule))
 store.ruleDraft = null
 const busy = ref(false)
@@ -66,7 +66,7 @@ const v = useValidation({
 
 function newProfile() {
   store.ruleDraft = { deviceId: props.deviceId, rule: JSON.parse(JSON.stringify(rule)) }
-  go('config', 'device', props.deviceId, 'profile', props.ruleId)
+  go('config', 'device', props.deviceId, 'profile', rule.id || 'new')
 }
 
 async function save() {
@@ -161,7 +161,7 @@ async function remove() {
         </div>
       </main>
     </div>
-    <div v-if="!isNew" class="notch tl">
+    <div v-if="rule.id" class="notch tl">
       <button class="pill icon danger" :class="{ armed }" :aria-label="armed ? 'Press again to delete the rule' : 'Delete rule'" :disabled="busy" @click="remove"><Icon :name="armed ? 'check' : 'trash'" /></button>
     </div>
     <div class="notch bc"><button class="pill primary" :disabled="busy || !v.valid.value" @click="save">{{ busy ? 'Saving…' : 'Save' }}</button></div>

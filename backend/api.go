@@ -106,7 +106,7 @@ func (s *server) cameraFor(id string) (*camera, storedDevice, bool) {
 		}
 		cam := s.cams[id]
 		if cam == nil || cam.address != d.Address || cam.user != d.User || cam.pass != d.Secret || cam.verify != verify {
-			cam = &camera{address: d.Address, user: d.User, pass: d.Secret, verify: verify}
+			cam = &camera{address: d.Address, user: d.User, pass: d.Secret, verify: verify, serial: d.ID}
 			s.cams[id] = cam
 		}
 		return cam, d, true
@@ -210,7 +210,8 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 		dev.PTZ = []int{}
 		if p, err := cam.params(ctx, "Properties.Audio.Audio,Properties.PTZ,PTZ.ImageSource,System.PreventDoSAttack"); err == nil {
 			dev.Audio = p["Properties.Audio.Audio"] == "yes"
-			dev.PTZ = ptzSources(p, len(d.Channels))
+			dev.PTZ = ptzSources(p, d.Channels)
+			cam.setGuarded(!strings.EqualFold(p["System.PreventDoSAttack"], "no"))
 			s.ptz.setGuarded(d.ID, !strings.EqualFold(p["System.PreventDoSAttack"], "no"))
 		}
 	}()
@@ -438,11 +439,18 @@ func splitChannel(id string) (device string, source string) {
 	return device, source
 }
 
+// recLocks makes the tiles of one camera share one record/list.cgi read: they all ask at once.
+var recLocks sync.Map // device id -> *sync.Mutex
+
 func (s *server) deviceRecordings(ctx context.Context, deviceID string) ([]recording, error) {
+	l, _ := recLocks.LoadOrStore(deviceID, &sync.Mutex{})
+	l.(*sync.Mutex).Lock()
+	defer l.(*sync.Mutex).Unlock()
 	s.mu.Lock()
 	hit, ok := s.recs[deviceID]
 	s.mu.Unlock()
-	if ok && time.Since(hit.at) < 20*time.Second {
+	// Longer than the UI's 30 s reload, so one browser causes one read per camera and reload.
+	if ok && time.Since(hit.at) < 35*time.Second {
 		return hit.list, nil
 	}
 	cam, _, ok := s.cameraFor(deviceID)
@@ -477,7 +485,7 @@ func (s *server) recordings(w http.ResponseWriter, r *http.Request) {
 		}
 		seg := Segment{Start: rec.Start.Add(-off).UnixMilli(), End: rec.Stop.Add(-off).UnixMilli(), Kind: "event", RecordingID: rec.ID, DiskID: rec.Disk}
 		if rec.Stop.IsZero() {
-			seg.End = now.UnixMilli() // still being written
+			seg.End, seg.Open = now.UnixMilli(), true // still being written: the UI lets it grow to now
 		}
 		if strings.EqualFold(rec.Type, "continuous") {
 			seg.Kind = "continuous"
@@ -838,6 +846,9 @@ func (s *server) removeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidate(id)
+	s.mu.Lock()
+	delete(s.cams, id)
+	s.mu.Unlock()
 	log.Printf("device removed: %s", id)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -850,7 +861,10 @@ func (s *server) onCamera(w http.ResponseWriter, r *http.Request, change func(ct
 		fail(w, 404, errors.New("unknown device"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	// A change is several requests to one camera URL (a rule save about seven): on a camera with flood
+	// protection they are paced and can take a minute. It finishes even if the browser stops waiting,
+	// so a rule is never left half replaced.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
 	defer cancel()
 	if err := change(ctx, cam, s.load(ctx, d)); err != nil {
 		status := http.StatusUnprocessableEntity

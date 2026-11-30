@@ -1,0 +1,128 @@
+name: builder
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SDK: '12.5.0'
+  IGNORE: '.git .env node_modules src dist build public backend/localdata backend/dev.json'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - run: npm ci
+
+      - name: Type-check UI
+        run: npx vue-tsc --noEmit
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+  build:
+    runs-on: ubuntu-latest
+    needs: check
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        target:
+          - { name: "aarch64" }
+          - { name: "armv7hf" }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: File prefix
+        # Tags name the file after the tag (as msf); branches and PRs after the short commit.
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "FILE_PREFIX=CameraVMS_${{ github.ref_name }}" >> "$GITHUB_ENV"
+          else
+            echo "FILE_PREFIX=CameraVMS_${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+          cache: npm
+
+      - name: Build UI
+        # The Go binary embeds backend/ui; keep its .gitkeep.
+        run: |
+          npm ci
+          npm run build
+          find backend/ui -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
+          cp -r dist/* backend/ui/
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Pinned to the version the Dockerfile was copied from (see its header).
+      - run: go install github.com/Cacsjep/goxisbuilder@v1.3.1
+
+      - run: mkdir out
+
+      - name: Build ACAP
+        run: |
+          goxisbuilder -dockerfile ./Dockerfile -appdir backend -sdk "${{ env.SDK }}" -arch ${{ matrix.target.name }} -upx=false -ignore '${{ env.IGNORE }}'
+          mv build/*.eap out/${{ env.FILE_PREFIX }}_${{ matrix.target.name }}.eap
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target.name }}
+          path: out/*.eap
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloads
+
+      - name: Zip all artifacts
+        run: zip -jr eap.zip downloads/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv eap.zip "${{ github.ref_name }}.zip"
+          gh release create "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            downloads/*/*.eap "${{ github.ref_name }}.zip"
