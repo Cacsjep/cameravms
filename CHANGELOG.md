@@ -6,6 +6,8 @@ section to its version and date. Each entry is one short line in plain words (wh
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
 ### Changed
 
 - The app is now called NAVE. It installs as a new app: add your cameras again and remove Camera VMS.
