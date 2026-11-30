@@ -61,10 +61,11 @@ committed), then `.\deploy.ps1` allows unsigned apps, stops the old version, ins
 - Scripts talking to a camera: at most about 4 requests to the same URL in 30 seconds, or AXIS OS blocks
   the client for minutes ("Forbidden" on every page).
 
-**Checked without a camera:** the manifest passes the SDK's schema check, the package holds an aarch64
-static binary with the UI inside, and the backend serves the UI and refuses admin routes through operator
-paths (`go test`, plus a local run). The backend's camera logic is covered by `go test` against a stand-in.
+**Checked on 10.0.0.48 (P3265-V, AXIS OS 12.11.147, 30 Nov 2026), admin account:** the package installs
+unsigned and runs; the host camera is found with the "default" service account over D-Bus; through the
+camera's web server `redirect.html`, `ui/`, `api/op/*` and `api/admin/*` answer, and `ui/api/admin/*` gets 403;
+the WebSocket at `ws/op/stream/<id>` upgrades (HTTP/1.1, the camera offers Basic auth over HTTPS) and RTSP
+OPTIONS and DESCRIBE pass through the relay to the camera's `/rtsp-over-websocket` (H.264 in the SDP).
 
-**Still needs a first run on a camera:** operator access through the proxy paths and the WebSocket login,
-the service account on the host, the video relay, the player (media-stream-library 13) and the
-recording-rule SOAP calls.
+**Still open:** an operator account through the proxy paths, the player in a browser (media-stream-library
+13), a second camera as a remote device, and the recording-rule SOAP calls.
