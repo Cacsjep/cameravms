@@ -30,19 +30,41 @@ The backend is in `backend/` (Go, standard library only). `npm run dev` on its o
 **Fastest test, no ACAP build.** The backend runs on the PC and talks to real cameras:
 
     npm install                      # once, for the video player
-    cd backend
     go test ./...
+    cd backend
     go run . -dev -data dev.json     # listens on 127.0.0.1:2718
 
 In a second terminal create `.env.local` with `VITE_BACKEND=http://localhost:2718`, then `npm run dev`
 and add a camera in Configuration → Devices. `dev.json` holds the camera passwords; it is ignored by git.
 In this mode there is no host camera and no network search across subnets other than the PC's own.
 
-**On a camera.** `.\build.ps1` builds the UI, the backend for aarch64 and the `.eap` (needs Docker for the
-ACAP SDK image; change `-Sdk` if your image tag differs). Copy `.env.example` to `.env`, fill it in, then
-`.\deploy.ps1` installs and starts it. The app is at `https://<camera>/local/cameravms/index.html`.
+**On a camera.** `.uild.ps1` builds the UI, embeds it in the backend and builds the `.eap` into `build/`
+with [goxisbuilder](https://github.com/Cacsjep/goxisbuilder) (SDK 12.5.0, aarch64; `-Arch armv7hf` for older
+cameras). It needs Docker and `go install github.com/Cacsjep/goxisbuilder@latest`. `backend/` is the app
+folder (main package, `manifest.json`, `LICENSE`, `html/`); `go.mod` sits at the project root because
+goxisbuilder's Dockerfile expects it there. Put the camera into `.env` (see `.env.example`, never
+committed), then `.\deploy.ps1` allows unsigned apps, stops the old version, installs and starts it.
 
-**Not tested on a camera yet.** Everything below was written without access to a device and needs a first run:
-the manifest (schema version, reverse proxy paths), the host camera's service account (read with `gdbus`),
-the video relay through the camera's reverse proxy, the player (media-stream-library 13), and the
-recording-rule SOAP calls. The backend's own logic is covered by `go test` against a stand-in camera.
+- The app is at `https://<camera>/local/cameravms/ui/`, for operators and admins. The Apps page's "Open"
+  goes to `redirect.html`, which waits for the backend and forwards there.
+- Reverse-proxy paths, each with its own minimum role: `ui`, `api/op`, `ws/op` (operator) and `api/admin`
+  (admin). The camera forwards the whole path, so the backend only serves an API route that sits directly
+  under `/local/cameravms/`; `ui/api/admin/...` (through the operator path) gets 403.
+- The UI is served by the backend because files in the package's `html/` folder are admin-only by default.
+  Only `redirect.html` lives there.
+- The host camera is reached at `127.0.0.12` with the `"default"` VAPIX service account, fetched over D-Bus
+  in pure Go. Under the app's own name, `param.cgi` answers 401.
+- Manifest schema 2.2.0 (needed for `compatibleOsVersions`, AXIS OS 12 and later). SDK 12.5 bundles schemas
+  up to 1.7.4 only, so the `Dockerfile` (goxisbuilder's, plus one line) copies
+  `application-manifest-schema-v2.2.0.json` into the SDK; the build's "Unknown Schema version" line is harmless.
+- Vendor and `vendorId` are the same as Scene Telemetry's (`acap@acs-dev.org`, `7f44c68691`).
+- Scripts talking to a camera: at most about 4 requests to the same URL in 30 seconds, or AXIS OS blocks
+  the client for minutes ("Forbidden" on every page).
+
+**Checked without a camera:** the manifest passes the SDK's schema check, the package holds an aarch64
+static binary with the UI inside, and the backend serves the UI and refuses admin routes through operator
+paths (`go test`, plus a local run). The backend's camera logic is covered by `go test` against a stand-in.
+
+**Still needs a first run on a camera:** operator access through the proxy paths and the WebSocket login,
+the service account on the host, the video relay, the player (media-stream-library 13) and the
+recording-rule SOAP calls.

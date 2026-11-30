@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,7 +45,8 @@ type cached struct {
 
 type server struct {
 	st     *store
-	dev    bool          // development mode: no Origin check
+	dev    bool          // development mode: no Origin or mount check
+	ui     fs.FS         // the built UI, served under uiMount; nil serves none
 	relays chan struct{} // limits concurrent video relays
 
 	mu       sync.Mutex
@@ -244,8 +248,19 @@ func readJSON(r *http.Request, v any) error {
 
 var apiPrefixes = []string{"/api/op/", "/api/admin/", "/ws/op/"}
 
-// handler wraps the routes: it finds the API part of the path whatever prefix the camera's reverse proxy
-// leaves in front of it, and refuses state-changing requests that come from another site.
+// The camera's reverse proxy forwards the whole path, /local/cameravms/<apiPath>/..., to the backend.
+// Each apiPath in the manifest has its own access level ("ui", "api/op" and "ws/op" for operators,
+// "api/admin" for admins), so an API route is only served when it sits directly under the app's home:
+// then the proxy path it came through is the route's own. /local/cameravms/ui/api/admin/... came through
+// "ui" with operator access and is refused.
+const (
+	appHome = "/local/cameravms"
+	uiMount = appHome + "/ui"
+)
+
+// handler wraps the routes: it finds the API part of the path behind the mount the camera's reverse proxy
+// leaves in front of it, checks that the mount grants that route, serves the UI, and refuses
+// state-changing requests that come from another site.
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/op/devices", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.loadAll(r.Context(), false)) })
@@ -279,16 +294,61 @@ func (s *server) handler() http.Handler {
 			}
 		}
 		if at < 0 {
-			http.NotFound(w, r)
+			s.serveUI(w, r)
 			return
 		}
-		r.URL.Path = r.URL.Path[at:]
-		if r.Method != http.MethodGet && !s.dev && !sameOrigin(r) {
+		mount, route := r.URL.Path[:at], r.URL.Path[at:]
+		w.Header().Set("Cache-Control", "no-store")
+		if !s.dev && mount != appHome {
+			fail(w, http.StatusForbidden, errors.New("this path does not lead to "+route))
+			return
+		}
+		r.URL.Path = route
+		// WebSocket handshakes are GETs but carry the viewer's login, so they are checked too.
+		changes := r.Method != http.MethodGet || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+		if changes && !s.dev && !sameOrigin(r) {
 			fail(w, http.StatusForbidden, errors.New("request from another site refused"))
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// serveUI serves the UI embedded in the binary under uiMount. Nothing is cached, and no ETag or
+// Last-Modified is sent, so the browser always runs the UI of the installed version.
+func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if s.ui == nil || r.Method != http.MethodGet && r.Method != http.MethodHead || !strings.HasPrefix(p, uiMount) {
+		http.NotFound(w, r)
+		return
+	}
+	if p == uiMount {
+		http.Redirect(w, r, uiMount+"/", http.StatusFound)
+		return
+	}
+	name, ok := strings.CutPrefix(p, uiMount+"/")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if name == "" {
+		name = "index.html"
+	}
+	data, err := fs.ReadFile(s.ui, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctype := mime.TypeByExtension(path.Ext(name))
+	if ctype == "" {
+		ctype = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(data)
+	}
 }
 
 func sameOrigin(r *http.Request) bool {

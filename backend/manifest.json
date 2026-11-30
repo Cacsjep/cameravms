@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "2.2.0",
+  "resources": {
+    "dbus": {
+      "requiredMethods": ["com.axis.HTTPConf1.VAPIXServiceAccounts1.GetCredentials"]
+    }
+  },
+  "acapPackageConf": {
+    "setup": {
+      "appName": "cameravms",
+      "friendlyName": "Camera VMS",
+      "vendor": "acap@acs-dev.org",
+      "vendorId": "7f44c68691",
+      "version": "0.1.0",
+      "runMode": "respawn",
+      "compatibleOsVersions": [{ "min": "12.0", "max": "99" }]
+    },
+    "configuration": {
+      "settingPage": "redirect.html",
+      "reverseProxy": [
+        { "apiPath": "ui", "target": "http://localhost:2718", "access": "operator" },
+        { "apiPath": "api/op", "target": "http://localhost:2718", "access": "operator" },
+        { "apiPath": "ws/op", "target": "ws://localhost:2718", "access": "operator" },
+        { "apiPath": "api/admin", "target": "http://localhost:2718", "access": "admin" }
+      ]
+    }
+  }
+}

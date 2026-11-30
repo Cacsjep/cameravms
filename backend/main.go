@@ -23,6 +23,9 @@ func main() {
 		log.Fatalf("cannot read %s: %v", *data, err)
 	}
 	s := newServer(st, *dev, *relays)
+	if !*dev { // on a PC the Vite dev server serves the UI
+		s.ui = builtUI()
+	}
 	if !*dev {
 		go s.findLocal()
 	}

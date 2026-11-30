@@ -1,12 +1,15 @@
 import type { Api, AppSettings, Device, Found, Rule, Segment, StreamProfile, VerifyResult, View } from './types'
 
-// The real client. Every path is relative, so the same build works under the camera's
-// /local/cameravms/ and behind the Vite dev proxy. The camera's own login protects all of it.
+// The real client. The page lives at /local/cameravms/ui/ on the camera, and every API path sits one level
+// up (../api/op, ../ws/op, ../api/admin): each is its own reverse-proxy path with its own minimum role, and
+// the backend refuses a route reached through another one. Under the Vite dev server ../api is /api.
+// The camera's own login protects all of it.
+const root = '../'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
-    res = await fetch(path, {
+    res = await fetch(root + path, {
       method,
       cache: 'no-store',
       credentials: 'same-origin',
@@ -34,7 +37,7 @@ const enc = encodeURIComponent
 export const realApi: Api = {
   // Admin paths are only let through for admin accounts, so one harmless call tells the role.
   async role() {
-    admin = await fetch('api/admin/ping', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.ok, () => false)
+    admin = await fetch(root + 'api/admin/ping', { cache: 'no-store', credentials: 'same-origin' }).then((r) => r.ok, () => false)
     return admin ? 'admin' : 'operator'
   },
   listDevices: () => call<Device[]>('GET', admin ? 'api/admin/devices' : 'api/op/devices'),
@@ -81,7 +84,7 @@ export const realApi: Api = {
       // A short gap between downloads: browsers drop several started in the same instant.
       setTimeout(() => {
         const a = document.createElement('a')
-        a.href = f.url
+        a.href = root + f.url
         a.download = f.name
         a.style.display = 'none'
         document.body.append(a)
@@ -95,7 +98,7 @@ export const realApi: Api = {
 
 /** The WebSocket that carries a camera's video, relayed by the host. */
 export const streamUrl = (deviceId: string) => {
-  const u = new URL('ws/op/stream/' + enc(deviceId), location.href)
+  const u = new URL(root + 'ws/op/stream/' + enc(deviceId), location.href)
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
   u.hash = ''
   return u.toString()

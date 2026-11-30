@@ -3,8 +3,11 @@ dist
 .env.local
 .env
 backend/cameravms
-acap/cameravms
-acap/html
+*.exe
 *.eap
+build
 backend/*.json
+!backend/manifest.json
 backend/localdata
+backend/ui/*
+!backend/ui/.gitkeep
