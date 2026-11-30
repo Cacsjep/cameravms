@@ -387,7 +387,7 @@ func probeOnce(ctx context.Context, address string) probeResult {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cam := &camera{address: address}
-	body := []byte(`{"apiVersion":"1.0","context":"cameravms","method":"getAllUnrestrictedProperties"}`)
+	body := []byte(`{"apiVersion":"1.0","context":"nave","method":"getAllUnrestrictedProperties"}`)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+cam.hostPort()+"/axis-cgi/basicdeviceinfo.cgi", bytes.NewReader(body))
 	if err != nil {
 		return probeResult{}

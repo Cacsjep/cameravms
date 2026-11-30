@@ -1,8 +1,9 @@
-# Camera VMS ACAP
+# NAVE ACAP
 
 One ACAP on one Axis "host" camera gives a browser a small VMS for several Axis cameras: live view in
 tile grids, playback of each camera's own edge recordings on a shared timeline, export, recording rules
-written to the cameras, PTZ. No server, no native client. This file is the spec: the original
+written to the cameras, PTZ. No server, no native client. NAVE (Nano Axis VMS Edge) was called Camera VMS until
+2026-11-30 (app id `cameravms` then, `nave` now). This file is the spec: the original
 `Camera VMS — Spec.md` was folded into it on 2026-11-30 (it is in git history, commit e753ea6).
 
 Sibling projects of the same owner, with the same stack and proven ACAP knowledge (read their CLAUDE.md
@@ -17,16 +18,17 @@ buttons.
 |---|---|
 | Host | AXIS OS 12 or later (`compatibleOsVersions` min 12.0), aarch64 (armv7hf builds too). |
 | Backend | Go, standard library + `godbus/dbus` (pure Go, no cgo). Listens on 127.0.0.1:2718 only. |
-| UI | Vue 3 + TypeScript + Vite, embedded in the binary (`backend/ui`, `embed.FS`), served under `/local/cameravms/ui/` with `Cache-Control: no-store`, no ETag / Last-Modified. |
-| Proxy paths | `ui`, `api/op`, `ws/op` (operator) and `api/admin` (admin), all to `http(s)://localhost:2718`. The camera forwards the whole path; the backend serves an API route only directly under `/local/cameravms/` (that mount check IS the role split). The UI calls `../api/...` from `ui/`. |
+| UI | Vue 3 + TypeScript + Vite, embedded in the binary (`backend/ui`, `embed.FS`), served under `/local/nave/ui/` with `Cache-Control: no-store`, no ETag / Last-Modified. |
+| Proxy paths | `ui`, `api/op`, `ws/op` (operator) and `api/admin` (admin), all to `http(s)://localhost:2718`. The camera forwards the whole path; the backend serves an API route only directly under `/local/nave/` (that mount check IS the role split). The UI calls `../api/...` from `ui/`. |
 | `html/` | Only `redirect.html` (the Apps page's "Open"): files there are admin-only by default, so the UI cannot live there. |
 | Host camera | Reached at `127.0.0.12` with the `"default"` VAPIX service account over D-Bus (`param.cgi` answers 401 to the app's own name). |
-| Remote cameras | HTTPS only, digest (Basic over HTTPS when that is all they offer), admin account stored in `localdata/cameravms.json`. The password is only sent after a 401 with an `AXIS_<serial>` realm. |
+| Remote cameras | HTTPS only, digest (Basic over HTTPS when that is all they offer), admin account stored in `localdata/nave.json`. The password is only sent after a 401 with an `AXIS_<serial>` realm. |
 | Channels | Every enabled view area (`Image.I<n>`, camera number n+1), as in OADM: extra view areas and quad / group views too. Name "<device> · <camera's name>" unless renamed in the device panel (decided with the user 2026-11-30). Aspect from the largest resolution, turned for 90/270. |
 | Video | media-stream-library 13 (`Html5VideoPipeline`, MSE) over a byte relay; live asks `videocodec=h264`; archive `recordingid=` + `Scale` for speed. |
 | Archive | Gaps are skipped while playing; the playhead waits for video; rewind / fast forward 60, 30, 10, 5 min; speed ring 0.5x-8x around play. |
 | Rules | Read from and written to the camera (action rules with a recording action); nothing stored by the app. Triggers come from `GetEventInstances`, stateless events included; a rule keeps its own message filter while its trigger is unchanged. |
 | Clock drift | `time.cgi` every 10 s while a UI polls `api/op/clocks`; warning above 2 s; recording times are moved by the offset. |
+| Name | NAVE (Nano Axis VMS Edge), app id `nave`. Not "Axis" in the name itself (trademark). The rename from `cameravms` makes it a new app on a camera: the old one and its data stay until removed. |
 | Vendor | `acap@acs-dev.org`, vendorId `7f44c68691` (as Scene Telemetry). |
 
 ## UI shape (from the spec, still binding)
@@ -84,7 +86,7 @@ operator opening an admin URL gets 403.
 - Remote passwords are stored in `localdata` (readable by the app only) and never returned by the API.
   Whoever controls the host camera controls the registered cameras: the add dialog says so.
 
-## Backend API (under `/local/cameravms/`)
+## Backend API (under `/local/nave/`)
 
 | Role | Routes |
 |---|---|
@@ -137,8 +139,8 @@ build.ps1 deploy.ps1  build with goxisbuilder into build/; install on the camera
 - `.\build.ps1` (Node, Docker, `go install github.com/Cacsjep/goxisbuilder@latest`; SDK 12.5.0) builds the
   UI, embeds it and writes `build\*.eap`. `.\deploy.ps1` reads `.env` (CAMERA, CAMERA_USER, CAMERA_PASS;
   never committed): allows unsigned apps, stops, uploads (10 min timeout), starts.
-- Dev host camera: 10.0.0.48 (P3265-V, AXIS OS 12.11). App at `https://10.0.0.48/local/cameravms/ui/`, log at
-  `/axis-cgi/admin/systemlog.cgi?appname=cameravms`.
+- Dev host camera: 10.0.0.48 (P3265-V, AXIS OS 12.11). App at `https://10.0.0.48/local/nave/ui/`, log at
+  `/axis-cgi/admin/systemlog.cgi?appname=nave`.
 - UI checks in a browser without the Chrome extension: headless Edge over CDP
   (`msedge --headless=new --ignore-certificate-errors --remote-debugging-port=9334 --remote-allow-origins=*
   --user-data-dir=<scratch>`), answer the camera's login with `Fetch.authRequired`, and click with
@@ -197,11 +199,11 @@ streams" and "Codec not supported" as pane states; mDNS search is built but unpr
 
 - `website/` is an Astro site in the app's own look (black surface, notches, strips, yellow accent; tokens
   copied from `src/style.css`). `cd website; npm install; npm run dev` (or `npm run build; npx astro preview`)
-  shows it at `http://localhost:4321/cameravms/`. Published by `.github/workflows/pages.yml` to
-  https://cacsjep.github.io/cameravms/ on pushes to `website/` or `CHANGELOG.md` and after a release build.
+  shows it at `http://localhost:4321/nave/`. Published by `.github/workflows/pages.yml` to
+  https://cacsjep.github.io/nave/ on pushes to `website/` or `CHANGELOG.md` and after a release build.
 - Downloads: the latest GitHub release is read at build time and again in the browser (`src/lib/release.ts`).
-  One row per architecture, matched by file name `CameraVMS_<tag>_<arch>.eap`; a signed build named
-  `CameraVMS_<tag>_<arch>_signed.eap` wins and gets a "Signed" badge (signed releases are planned).
+  One row per architecture, matched by file name `NAVE_<tag>_<arch>.eap`; a signed build named
+  `NAVE_<tag>_<arch>_signed.eap` wins and gets a "Signed" badge (signed releases are planned).
 - Screenshots in `website/public/screens/` are taken from the fake data (never from real cameras: they show
   people and homes). Retake them with headless Edge against `npm run dev` when the UI changes.
 - `CHANGELOG.md` (Keep a Changelog) is the one text for the site's changelog page and the release notes:

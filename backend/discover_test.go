@@ -218,19 +218,21 @@ func TestVerifyBeforeAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newServer(st, false, 4).handler()
+	srv := newServer(st, false, 4)
+	close(srv.ready) // no host camera in tests
+	h := srv.handler()
 	conn := fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/verify", conn); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/verify", conn); code != 200 {
 		t.Fatalf("verify: %d %s", code, body)
 	}
 	before := hits["/axis-cgi/basicdeviceinfo.cgi"]
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", conn); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", conn); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
 	if hits["/axis-cgi/basicdeviceinfo.cgi"] != before {
 		t.Fatalf("add asked the camera again after verify: %d -> %d", before, hits["/axis-cgi/basicdeviceinfo.cgi"])
 	}
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/verify", conn); code != 409 || !strings.Contains(body, "already added as P3268-LVE") {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/verify", conn); code != 409 || !strings.Contains(body, "already added as P3268-LVE") {
 		t.Fatalf("verify of an added camera: %d %s", code, body)
 	}
 
@@ -251,7 +253,7 @@ func TestVerifyBeforeAdd(t *testing.T) {
 		{"https://no-such-host.invalid", "could not be resolved"},
 	} {
 		body := fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, strings.TrimPrefix(c.url, "https://"))
-		if code, got := request(t, h, "POST", "/local/cameravms/api/admin/devices/verify", body); code != 422 || !strings.Contains(got, c.want) {
+		if code, got := request(t, h, "POST", "/local/nave/api/admin/devices/verify", body); code != 422 || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %d %s", c.url, code, got)
 		}
 	}

@@ -1,4 +1,4 @@
-# Builds the Camera VMS ACAP with goxisbuilder: the UI (embedded in the backend), the Go backend and the
+# Builds the NAVE ACAP with goxisbuilder: the UI (embedded in the backend), the Go backend and the
 # .eap, which lands in build/. Needs Node, Docker and goxisbuilder
 # (go install github.com/Cacsjep/goxisbuilder@latest). Run it from the project folder:
 #   .\build.ps1                  aarch64 (ARTPEC-8/9)
@@ -14,7 +14,7 @@ Set-Location $PSScriptRoot
 Write-Host '1/2 UI'
 npm run build
 if ($LASTEXITCODE) { throw 'UI build failed' }
-# The backend embeds backend/ui and serves it under /local/cameravms/ui/ (see backend/ui.go).
+# The backend embeds backend/ui and serves it under /local/nave/ui/ (see backend/ui.go).
 Get-ChildItem backend/ui -Force | Where-Object Name -ne '.gitkeep' | Remove-Item -Recurse -Force
 Copy-Item dist/* backend/ui -Recurse
 

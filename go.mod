@@ -1,4 +1,4 @@
-module cameravms
+module nave
 
 go 1.22
 

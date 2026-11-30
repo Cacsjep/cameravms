@@ -7,7 +7,7 @@ const versions = changelog();
 const released = versions.filter((v) => !v.unreleased);
 const next = versions.find((v) => v.unreleased && v.sections.some((s) => s.items.length));
 ---
-<Base title="Changelog - Camera VMS" description="What changed in every Camera VMS release, newest first." page="changelog">
+<Base title="Changelog - NAVE" description="What changed in every NAVE release, newest first." page="changelog">
 	<header class="head">
 		<h1>Changelog</h1>
 		<p class="lead">What changed in every release, newest first. The same text is in the release notes on <a href={`${repoUrl}/releases`}>GitHub</a>.</p>

@@ -52,7 +52,7 @@ func (s *server) clockOffset(deviceID string) time.Duration {
 // cameraTime asks a camera for its clock and returns how far it is from ours. The camera's answer lies
 // somewhere between sending and receiving, so it is compared with the middle of the two.
 func (c *camera) cameraTime(ctx context.Context) (time.Duration, error) {
-	body := []byte(`{"apiVersion":"1.0","context":"cameravms","method":"getDateTimeInfo"}`)
+	body := []byte(`{"apiVersion":"1.0","context":"nave","method":"getDateTimeInfo"}`)
 	sent := time.Now()
 	data, header, err := c.call(ctx, http.MethodPost, "/axis-cgi/time.cgi", body, "application/json")
 	got := time.Now()

@@ -1,10 +1,18 @@
 # Changelog
 
-Notable changes to Camera VMS, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+Notable changes to NAVE, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/). New changes go under **Unreleased**; a release renames that
 section to its version and date. Each entry is one short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
+
+### Changed
+
+- The app is now called NAVE. It installs as a new app: add your cameras again and remove Camera VMS.
+
+### Fixed
+
+- The host camera no longer goes missing from the device list right after the app starts.
 
 ## [0.1.0] - 2026-11-30
 

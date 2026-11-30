@@ -155,7 +155,9 @@ func setup(t *testing.T) (*server, *fakeCamera, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newServer(st, false, 4), fake, strings.TrimPrefix(ts.URL, "https://")
+	s := newServer(st, false, 4)
+	close(s.ready) // no host camera in tests
+	return s, fake, strings.TrimPrefix(ts.URL, "https://")
 }
 
 func request(t *testing.T, h http.Handler, method, path, body string) (int, string) {
@@ -170,20 +172,20 @@ func TestAddListAndRules(t *testing.T) {
 	h := s.handler()
 	conn := fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)
 
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/verify", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"wrong"}`, addr)); code != 422 || !strings.Contains(body, "Wrong user or password") {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/verify", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"wrong"}`, addr)); code != 422 || !strings.Contains(body, "Wrong user or password") {
 		t.Fatalf("wrong password: %d %s", code, body)
 	}
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/verify", conn); code != 200 || !strings.Contains(body, `"channels":2`) || !strings.Contains(body, "SD card, 127 GB") {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/verify", conn); code != 200 || !strings.Contains(body, `"channels":2`) || !strings.Contains(body, "SD card, 127 GB") {
 		t.Fatalf("verify: %d %s", code, body)
 	}
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", conn); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", conn); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
-	if code, _ := request(t, h, "POST", "/local/cameravms/api/admin/devices", conn); code != 409 {
+	if code, _ := request(t, h, "POST", "/local/nave/api/admin/devices", conn); code != 409 {
 		t.Fatalf("second add should be refused, got %d", code)
 	}
 
-	code, body := request(t, h, "GET", "/local/cameravms/api/admin/devices", "")
+	code, body := request(t, h, "GET", "/local/nave/api/admin/devices", "")
 	var devices []Device
 	if err := json.Unmarshal([]byte(body), &devices); err != nil || code != 200 || len(devices) != 1 {
 		t.Fatalf("devices: %d %s", code, body)
@@ -215,19 +217,19 @@ func TestAddListAndRules(t *testing.T) {
 	}
 
 	// Operators get neither the address nor the account.
-	_, body = request(t, h, "GET", "/local/cameravms/api/op/devices", "")
+	_, body = request(t, h, "GET", "/local/nave/api/op/devices", "")
 	if strings.Contains(body, addr) || strings.Contains(body, "mvms") || strings.Contains(body, "secret") {
 		t.Fatalf("operator list leaks connection details: %s", body)
 	}
 
 	// Recordings of channel 1: one finished event clip, one continuous recording still running.
-	_, body = request(t, h, "GET", "/local/cameravms/api/op/recordings?channel=B8A44F000001/1", "")
+	_, body = request(t, h, "GET", "/local/nave/api/op/recordings?channel=B8A44F000001/1", "")
 	var segs []Segment
 	_ = json.Unmarshal([]byte(body), &segs)
 	if len(segs) != 2 || segs[0].Kind != "event" || segs[1].Kind != "continuous" || segs[1].End <= segs[1].Start || segs[0].End-segs[0].Start != 299877 {
 		t.Fatalf("recordings: %s", body)
 	}
-	_, body = request(t, h, "GET", "/local/cameravms/api/op/export/list?channel=B8A44F000001/1&from=1795946460000&to=1795946520000", "")
+	_, body = request(t, h, "GET", "/local/nave/api/op/export/list?channel=B8A44F000001/1&from=1795946460000&to=1795946520000", "")
 	if !strings.Contains(body, "p3268-lve-view-1_") || strings.Count(body, `"name"`) != 1 {
 		t.Fatalf("export list: %s", body)
 	}
@@ -235,7 +237,7 @@ func TestAddListAndRules(t *testing.T) {
 	// A new "record while active" rule on the digital input.
 	fake.soap = nil
 	rule := `{"id":"","name":"Door <open>","enabled":true,"condition":"tns1:Device/tnsaxis:IO/Port","action":"record-while-active","storage":"SD card","channel":"B8A44F000001/1","streamProfile":"","prebuffer":3,"postbuffer":8}`
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", rule); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/B8A44F000001/rules", rule); code != 200 {
 		t.Fatalf("save rule: %d %s", code, body)
 	}
 	all := strings.Join(fake.soap, "\n")
@@ -250,13 +252,13 @@ func TestAddListAndRules(t *testing.T) {
 
 	// A trigger without a state cannot hold a recording.
 	stateless := `{"id":"","name":"Count","enabled":true,"condition":"tns1:RuleEngine/tnsaxis:Counter","action":"record-while-active","storage":"SD card","channel":"B8A44F000001/1","streamProfile":"","prebuffer":3,"postbuffer":0}`
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", stateless); code != 422 || !strings.Contains(body, "no state") {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/B8A44F000001/rules", stateless); code != 422 || !strings.Contains(body, "no state") {
 		t.Fatalf("stateless while active: %d %s", code, body)
 	}
 	// It can start one; then no "is active" filter is written.
 	fake.soap = nil
 	stateless = strings.Replace(stateless, "record-while-active", "record", 1)
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", stateless); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/B8A44F000001/rules", stateless); code != 200 {
 		t.Fatalf("stateless record: %d %s", code, body)
 	}
 	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, "<aa:StartEvent>") || strings.Contains(all, "MessageContent") {
@@ -266,7 +268,7 @@ func TestAddListAndRules(t *testing.T) {
 	// Saving an existing rule with the same trigger keeps the rule's own filter.
 	fake.soap = nil
 	motion := `{"id":"3","name":"Motion","enabled":true,"condition":"tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY","action":"record","storage":"SD card","channel":"B8A44F000001/2","streamProfile":"Recording","prebuffer":5,"postbuffer":10}`
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", motion); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices/B8A44F000001/rules", motion); code != 200 {
 		t.Fatalf("resave rule: %d %s", code, body)
 	}
 	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, "@Name=&#34;zone&#34; and @Value=&#34;2&#34;") {
@@ -279,10 +281,10 @@ func TestAddListAndRules(t *testing.T) {
 
 	// Retention and a cross-site request.
 	fake.soap = nil
-	if code, body := request(t, h, "PUT", "/local/cameravms/api/admin/devices/B8A44F000001/disks/SD_DISK/retention", `{"days":30}`); code != 200 || !strings.Contains(strings.Join(fake.soap, ""), "Storage.S0.CleanupMaxAge=30") {
+	if code, body := request(t, h, "PUT", "/local/nave/api/admin/devices/B8A44F000001/disks/SD_DISK/retention", `{"days":30}`); code != 200 || !strings.Contains(strings.Join(fake.soap, ""), "Storage.S0.CleanupMaxAge=30") {
 		t.Fatalf("retention: %d %s %v", code, body, fake.soap)
 	}
-	req := httptest.NewRequest("DELETE", "/local/cameravms/api/admin/devices/B8A44F000001", nil)
+	req := httptest.NewRequest("DELETE", "/local/nave/api/admin/devices/B8A44F000001", nil)
 	req.Header.Set("Origin", "https://evil.example")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -294,7 +296,7 @@ func TestAddListAndRules(t *testing.T) {
 func TestRelay(t *testing.T) {
 	s, _, addr := setup(t)
 	h := s.handler()
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
 	front := httptest.NewServer(h)
@@ -304,7 +306,7 @@ func TestRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	fmt.Fprint(conn, "GET /local/cameravms/ws/op/stream/B8A44F000001 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: KEY123\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n")
+	fmt.Fprint(conn, "GET /local/nave/ws/op/stream/B8A44F000001 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: KEY123\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n")
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil || resp.StatusCode != 101 || resp.Header.Get("Sec-WebSocket-Accept") != "for-KEY123" {
@@ -319,7 +321,7 @@ func TestRelay(t *testing.T) {
 
 func TestOffline(t *testing.T) {
 	s, _, _ := setup(t)
-	code, body := request(t, s.handler(), "POST", "/local/cameravms/api/admin/devices/verify", `{"address":"127.0.0.1:1","user":"a","password":"b"}`)
+	code, body := request(t, s.handler(), "POST", "/local/nave/api/admin/devices/verify", `{"address":"127.0.0.1:1","user":"a","password":"b"}`)
 	if code != 422 || !bytes.Contains([]byte(body), []byte("No answer from this address")) {
 		t.Fatalf("offline: %d %s", code, body)
 	}
@@ -334,7 +336,7 @@ func TestCrossSiteRefused(t *testing.T) {
 		if ws {
 			method = "GET"
 		}
-		req := httptest.NewRequest(method, "/local/cameravms/ws/op/stream/x", nil)
+		req := httptest.NewRequest(method, "/local/nave/ws/op/stream/x", nil)
 		req.Host = "camera"
 		req.Header.Set("Origin", "https://evil.example")
 		if ws {
@@ -357,18 +359,18 @@ func TestMounts(t *testing.T) {
 		path string
 		code int
 	}{
-		{"/local/cameravms/api/admin/ping", 200},
-		{"/local/cameravms/ui/api/admin/ping", 403},       // came through "ui", an operator path
-		{"/local/cameravms/api/op/x/api/admin/ping", 403}, // came through "api/op"
-		{"/local/cameravms/ws/op/api/admin/ping", 403},
+		{"/local/nave/api/admin/ping", 200},
+		{"/local/nave/ui/api/admin/ping", 403},       // came through "ui", an operator path
+		{"/local/nave/api/op/x/api/admin/ping", 403}, // came through "api/op"
+		{"/local/nave/ws/op/api/admin/ping", 403},
 		{"/api/admin/ping", 403}, // not through the proxy at all
-		{"/local/cameravms/api/op/views", 200},
-		{"/local/cameravms/ui/ws/op/stream/x", 403},
-		{"/local/cameravms/ui/", 200},
-		{"/local/cameravms/ui/assets/a.js", 200},
-		{"/local/cameravms/ui", 302},
-		{"/local/cameravms/ui/missing.js", 404},
-		{"/local/cameravms/other/", 404},
+		{"/local/nave/api/op/views", 200},
+		{"/local/nave/ui/ws/op/stream/x", 403},
+		{"/local/nave/ui/", 200},
+		{"/local/nave/ui/assets/a.js", 200},
+		{"/local/nave/ui", 302},
+		{"/local/nave/ui/missing.js", 404},
+		{"/local/nave/other/", 404},
 	} {
 		req := httptest.NewRequest("GET", c.path, nil)
 		rec := httptest.NewRecorder()
@@ -383,7 +385,7 @@ func TestMounts(t *testing.T) {
 }
 
 func TestParseCredentials(t *testing.T) {
-	if u, p, err := parseCredentials("acap-cameravms:pa:ss\n"); err != nil || u != "acap-cameravms" || p != "pa:ss" {
+	if u, p, err := parseCredentials("acap-nave:pa:ss\n"); err != nil || u != "acap-nave" || p != "pa:ss" {
 		t.Errorf("got %q %q %v", u, p, err)
 	}
 	if _, _, err := parseCredentials("nonsense"); err == nil {
@@ -395,12 +397,12 @@ func TestParseCredentials(t *testing.T) {
 func TestClockDrift(t *testing.T) {
 	s, _, addr := setup(t)
 	h := s.handler()
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
-	_, before := request(t, h, "GET", "/local/cameravms/api/op/recordings?channel=B8A44F000001/1", "")
+	_, before := request(t, h, "GET", "/local/nave/api/op/recordings?channel=B8A44F000001/1", "")
 	s.checkClocks(context.Background())
-	code, body := request(t, h, "GET", "/local/cameravms/api/op/clocks", "")
+	code, body := request(t, h, "GET", "/local/nave/api/op/clocks", "")
 	var clocks map[string]ClockState
 	if err := json.Unmarshal([]byte(body), &clocks); err != nil || code != 200 {
 		t.Fatalf("clocks: %d %s", code, body)
@@ -408,7 +410,7 @@ func TestClockDrift(t *testing.T) {
 	if c := clocks["B8A44F000001"]; c.Error != "" || c.OffsetSeconds < 6 || c.OffsetSeconds > 8.5 {
 		t.Fatalf("offset: %+v", c)
 	}
-	_, after := request(t, h, "GET", "/local/cameravms/api/op/recordings?channel=B8A44F000001/1", "")
+	_, after := request(t, h, "GET", "/local/nave/api/op/recordings?channel=B8A44F000001/1", "")
 	var a, b []Segment
 	_ = json.Unmarshal([]byte(before), &a)
 	_ = json.Unmarshal([]byte(after), &b)
@@ -423,12 +425,12 @@ func TestClockDrift(t *testing.T) {
 func TestPTZ(t *testing.T) {
 	s, fake, addr := setup(t)
 	h := s.handler()
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
 	devicePTZ := func() string {
 		s.invalidate("B8A44F000001")
-		_, body := request(t, h, "GET", "/local/cameravms/api/op/devices", "")
+		_, body := request(t, h, "GET", "/local/nave/api/op/devices", "")
 		var devices []Device
 		if err := json.Unmarshal([]byte(body), &devices); err != nil || len(devices) != 1 {
 			t.Fatalf("devices: %s", body)
@@ -454,7 +456,7 @@ func TestPTZ(t *testing.T) {
 
 	// What channel 1 offers; asked again, it comes from the cache.
 	for range 2 {
-		code, body := request(t, h, "GET", "/local/cameravms/api/op/devices/B8A44F000001/ptz/presets?channel=1", "")
+		code, body := request(t, h, "GET", "/local/nave/api/op/devices/B8A44F000001/ptz/presets?channel=1", "")
 		if code != 200 || body != `{"move":true,"zoom":true,"home":true,"presets":["Home","Gate"]}`+"\n" {
 			t.Fatalf("info: %d %s", code, body)
 		}
@@ -464,7 +466,7 @@ func TestPTZ(t *testing.T) {
 	}
 
 	post := func(body string) (int, string) {
-		return request(t, h, "POST", "/local/cameravms/api/op/devices/B8A44F000001/ptz", body)
+		return request(t, h, "POST", "/local/nave/api/op/devices/B8A44F000001/ptz", body)
 	}
 	sent := func(want ...string) {
 		t.Helper()
@@ -504,7 +506,7 @@ func TestPTZ(t *testing.T) {
 			t.Errorf("%s: got %d, want 400", bad, code)
 		}
 	}
-	if code, _ := request(t, h, "POST", "/local/cameravms/api/op/devices/nope/ptz", `{"channel":1,"action":"home"}`); code != 404 {
+	if code, _ := request(t, h, "POST", "/local/nave/api/op/devices/nope/ptz", `{"channel":1,"action":"home"}`); code != 404 {
 		t.Errorf("unknown device: %d", code)
 	}
 	sent()
@@ -540,7 +542,7 @@ func TestPTZ(t *testing.T) {
 func TestChannelLabels(t *testing.T) {
 	s, _, addr := setup(t)
 	h := s.handler()
-	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+	if code, body := request(t, h, "POST", "/local/nave/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
 		t.Fatalf("add: %d %s", code, body)
 	}
 	names := func() []string {
@@ -552,7 +554,7 @@ func TestChannelLabels(t *testing.T) {
 	}
 	put := func(labels string) {
 		body := fmt.Sprintf(`{"name":"Yard","address":%q,"user":"mvms","password":"","labels":%s}`, addr, labels)
-		if code, resp := request(t, h, "PUT", "/local/cameravms/api/admin/devices/B8A44F000001", body); code != 200 {
+		if code, resp := request(t, h, "PUT", "/local/nave/api/admin/devices/B8A44F000001", body); code != 200 {
 			t.Fatalf("update: %d %s", code, resp)
 		}
 	}

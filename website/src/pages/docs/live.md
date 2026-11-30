@@ -4,13 +4,13 @@ title: Live view
 description: Watch every camera in tile grids, on automatic pages or in your own views.
 ---
 
-![Live view with six cameras](/cameravms/screens/live.png)
+![Live view with six cameras](/nave/screens/live.png)
 
 ## Pages and views
 
 All cameras are shown on **automatic pages**: up to four on one page, otherwise six per page. Change the page with
 the arrow keys <kbd>←</kbd> <kbd>→</kbd> or by swiping. The button at the top left lists the pages and your saved
-[views](/cameravms/docs/views/); pick one to jump to it.
+[views](/nave/docs/views/); pick one to jump to it.
 
 **Double-click** a tile to see that camera alone; double-click again or press <kbd>Esc</kbd> to go back.
 

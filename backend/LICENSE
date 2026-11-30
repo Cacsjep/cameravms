@@ -1,7 +1,7 @@
-Camera VMS
+NAVE
 Copyright (C) 2026 Acs Christoph
 
-Camera VMS is an AXIS ACAP application that turns one Axis camera into a small
+NAVE is an AXIS ACAP application that turns one Axis camera into a small
 video management system for several Axis cameras: live view, playback of each
 camera's own recordings on one timeline, export, recording rules and PTZ, in
 the browser.
@@ -16,7 +16,7 @@ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
 The app serves its user interface over the network, so section 13 of the
 licence applies: users who interact with it are entitled to its source code,
-which is published at https://github.com/Cacsjep/cameravms.
+which is published at https://github.com/Cacsjep/nave.
 
 The full text of the GNU Affero General Public License, version 3, is in
 section 4 of this file.
@@ -418,7 +418,7 @@ Applies to: @mdi/js (Material Design Icons)
 4.6 GNU Affero General Public License, version 3
 --------------------------------------------------------------------------------
 
-Applies to: Camera VMS itself
+Applies to: NAVE itself
 
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007

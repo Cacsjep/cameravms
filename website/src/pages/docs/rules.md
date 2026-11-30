@@ -4,12 +4,12 @@ title: Recording rules
 description: Decide when each camera records and where, with the camera's own rules.
 ---
 
-Camera VMS keeps no recording settings of its own: it reads the camera's **action rules** that record video and
+NAVE keeps no recording settings of its own: it reads the camera's **action rules** that record video and
 writes them back. A rule made in the camera's own interface shows up here and can be edited here.
 
 Open a camera in Configuration, Devices. Its rules are listed in its panel; the plus button adds one.
 
-![A recording rule](/cameravms/screens/rule.png)
+![A recording rule](/nave/screens/rule.png)
 
 ## The fields
 
@@ -28,7 +28,7 @@ Open a camera in Configuration, Devices. Its rules are listed in its panel; the 
 
 ## Pick the trigger
 
-![Searching the camera's events](/cameravms/screens/trigger.png)
+![Searching the camera's events](/nave/screens/trigger.png)
 
 The list is read from the camera when you open it, so events of apps installed since are there too. Type any
 word to filter; events are grouped by where they come from. Events marked **Starts only** have no on and off

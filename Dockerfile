@@ -1,4 +1,4 @@
-# Camera VMS build image: goxisbuilder's own Dockerfile (copied at v1.3.1) plus one line that copies the
+# NAVE build image: goxisbuilder's own Dockerfile (copied at v1.3.1) plus one line that copies the
 # manifest schema 2.2.0 into the SDK. Passed with `-dockerfile ./Dockerfile`; build.ps1 does it.
 #
 # SDK 12.5.0 bundles manifest schemas up to 1.7.4 only, but the manifest needs 2.2.0 for

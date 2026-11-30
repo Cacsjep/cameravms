@@ -8,7 +8,7 @@ Switch to **Archive** at the bottom. The tiles now play recordings, and the time
 appears above the switch. Recordings stay on each camera's SD card or network share; nothing is copied to the
 host.
 
-![Archive with the timeline](/cameravms/screens/archive.png)
+![Archive with the timeline](/nave/screens/archive.png)
 
 ## The timeline
 
@@ -33,7 +33,7 @@ between play one after the other. All tiles play from the same time; playback pa
 
 ## Export
 
-![Export: mark a range on the timeline](/cameravms/screens/export.png)
+![Export: mark a range on the timeline](/nave/screens/export.png)
 
 1. Press **Export**. A range appears on the timeline.
 2. Drag its ends to the start and end you want.

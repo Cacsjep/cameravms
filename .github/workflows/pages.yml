@@ -1,6 +1,6 @@
 name: pages
 
-# Builds the website (website/, Astro) and publishes it to GitHub Pages: https://cacsjep.github.io/cameravms/
+# Builds the website (website/, Astro) and publishes it to GitHub Pages: https://cacsjep.github.io/nave/
 # Also after every successful build of a release tag: the download rows are read from the latest release at build time
 # (and again in the browser). The changelog page is CHANGELOG.md.
 on:

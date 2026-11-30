@@ -7,13 +7,13 @@ description: Put the cameras you watch together into your own layouts.
 A view is a named layout of up to six cameras. Views are shared by everyone and appear in the live view's page
 list next to the automatic pages.
 
-![The views list](/cameravms/screens/views.png)
+![The views list](/nave/screens/views.png)
 
 ## Build a view
 
 Go to Configuration, **Views** and press the plus button. Nothing is saved until you press **Save**.
 
-![The view builder](/cameravms/screens/view-edit.png)
+![The view builder](/nave/screens/view-edit.png)
 
 1. Give it a **name**.
 2. **Drag** cameras from the list onto the grid, or click the plus next to a camera to put it in the first free

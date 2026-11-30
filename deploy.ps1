@@ -24,14 +24,14 @@ function Invoke-Camera([string]$what, [string[]]$curlArgs, [int]$seconds = 60) {
 # The app is not signed, so the camera must accept unsigned apps (AXIS OS 12 refuses them by default).
 Write-Host 'Allowing unsigned apps:' (Invoke-Camera 'AllowUnsigned' @("$base/config.cgi?action=set&name=AllowUnsigned&value=true"))
 # Stop a running copy first; "Error: 6" or similar here only means it was not running or not installed.
-Write-Host 'Stopping the old version:' (Invoke-Camera 'Stop' @("$base/control.cgi?action=stop&package=cameravms"))
+Write-Host 'Stopping the old version:' (Invoke-Camera 'Stop' @("$base/control.cgi?action=stop&package=nave"))
 Write-Host "Installing $($eap.Name) on $($cfg.CAMERA)"
 # Installing can take minutes while the camera is busy; cutting it short leaves no app at all.
 $answer = Invoke-Camera 'Upload' @('-F', "packfil=@build/$($eap.Name)", "$base/upload.cgi") 600
 Write-Host $answer
 if ($answer -notmatch '^OK') { throw "The camera refused the package: $answer" }
 # "Error: 6" means already running, which is fine.
-Write-Host 'Starting:' (Invoke-Camera 'Start' @("$base/control.cgi?action=start&package=cameravms"))
+Write-Host 'Starting:' (Invoke-Camera 'Start' @("$base/control.cgi?action=start&package=nave"))
 Write-Host ''
-Write-Host "Open https://$($cfg.CAMERA)/local/cameravms/ui/"
-Write-Host "App log: https://$($cfg.CAMERA)/axis-cgi/admin/systemlog.cgi?appname=cameravms"
+Write-Host "Open https://$($cfg.CAMERA)/local/nave/ui/"
+Write-Host "App log: https://$($cfg.CAMERA)/axis-cgi/admin/systemlog.cgi?appname=nave"

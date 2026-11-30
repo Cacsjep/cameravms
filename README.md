@@ -1,4 +1,4 @@
-# Camera VMS
+# NAVE
 
 An ACAP that turns one Axis camera into a small VMS for several Axis cameras: live view, playback of
 each camera's own recordings on one timeline, export, recording rules and PTZ, in the browser, with the
@@ -14,7 +14,7 @@ host camera's own login. Needs AXIS OS 12 or later.
     .\build.ps1          # .eap for aarch64 into build\ (-Arch armv7hf for older cameras)
     .\deploy.ps1         # installs it on the camera named in .env (see .env.example)
 
-Then open `https://<camera>/local/cameravms/ui/`. Building needs Node, Go, Docker and
+Then open `https://<camera>/local/nave/ui/`. Building needs Node, Go, Docker and
 [goxisbuilder](https://github.com/Cacsjep/goxisbuilder); GitHub Actions builds both architectures.
 
 ## Website

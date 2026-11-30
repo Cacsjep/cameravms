@@ -7,8 +7,8 @@
   },
   "acapPackageConf": {
     "setup": {
-      "appName": "cameravms",
-      "friendlyName": "Camera VMS",
+      "appName": "nave",
+      "friendlyName": "NAVE",
       "vendor": "acap@acs-dev.org",
       "vendorId": "7f44c68691",
       "version": "0.1.0",

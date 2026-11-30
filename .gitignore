@@ -2,7 +2,7 @@ node_modules
 dist
 .env.local
 .env
-backend/cameravms
+backend/nave
 *.exe
 *.eap
 build

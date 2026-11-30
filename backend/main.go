@@ -1,4 +1,4 @@
-// Camera VMS backend: a small HTTP server that runs on the host camera behind its reverse proxy.
+// NAVE backend: a small HTTP server that runs on the host camera behind its reverse proxy.
 // It keeps the list of cameras, talks VAPIX to them, and relays their video to the browser.
 package main
 
@@ -12,7 +12,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:2718", "address to listen on; the camera's reverse proxy forwards to it")
-	data := flag.String("data", "localdata/cameravms.json", "file that holds devices, views and settings")
+	data := flag.String("data", "localdata/nave.json", "file that holds devices, views and settings")
 	dev := flag.Bool("dev", false, "development on a PC: no host camera, no Origin check")
 	relays := flag.Int("relays", 16, "most video streams relayed at once")
 	flag.Parse()
@@ -26,12 +26,14 @@ func main() {
 	if !*dev { // on a PC the Vite dev server serves the UI
 		s.ui = builtUI()
 	}
-	if !*dev {
+	if *dev {
+		close(s.ready)
+	} else {
 		go s.findLocal()
 	}
 	go s.watchClocks(context.Background())
 	srv := &http.Server{Addr: *addr, Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("Camera VMS listening on %s", *addr)
+	log.Printf("NAVE listening on %s", *addr)
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -65,6 +67,7 @@ func (s *server) findLocal() {
 				s.mu.Lock()
 				s.local, s.localCam = &d, cam
 				s.mu.Unlock()
+				close(s.ready)
 				log.Printf("host camera: %s %s, AXIS OS %s", info.Model, info.Serial, info.Firmware)
 				return
 			}

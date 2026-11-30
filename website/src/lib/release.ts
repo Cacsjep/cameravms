@@ -1,7 +1,7 @@
 // The latest GitHub release, read once per build. The Pages workflow passes its token so the build is not held up by
 // the limit for anonymous requests; the page reads it again in the browser, so a new release shows without a rebuild.
 
-export const repo = 'Cacsjep/cameravms';
+export const repo = 'Cacsjep/nave';
 export const repoUrl = `https://github.com/${repo}`;
 export const releasePage = `${repoUrl}/releases/latest`;
 

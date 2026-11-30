@@ -109,7 +109,7 @@ func (c *camera) info(ctx context.Context) (deviceInfo, error) {
 }
 
 func (c *camera) infoMethod(ctx context.Context, method string) (deviceInfo, error) {
-	body := []byte(`{"apiVersion":"1.0","context":"cameravms","method":"` + method + `"}`)
+	body := []byte(`{"apiVersion":"1.0","context":"nave","method":"` + method + `"}`)
 	data, header, err := c.call(ctx, http.MethodPost, "/axis-cgi/basicdeviceinfo.cgi", body, "application/json")
 	if err != nil {
 		return deviceInfo{}, err
@@ -296,7 +296,7 @@ func exportPath(recordingID, diskID string, from, to time.Time) string {
 // ---- Stream profiles ----
 
 func (c *camera) streamProfiles(ctx context.Context) ([]StreamProfile, error) {
-	body := []byte(`{"apiVersion":"1.0","context":"cameravms","method":"list","params":{"streamProfileName":[]}}`)
+	body := []byte(`{"apiVersion":"1.0","context":"nave","method":"list","params":{"streamProfileName":[]}}`)
 	data, _, err := c.call(ctx, http.MethodPost, "/axis-cgi/streamprofile.cgi", body, "application/json")
 	if err != nil {
 		return nil, err
@@ -338,8 +338,8 @@ func (c *camera) createStreamProfile(ctx context.Context, p StreamProfile) error
 		params += "&fps=" + strconv.Itoa(p.FPS)
 	}
 	body, _ := json.Marshal(map[string]any{
-		"apiVersion": "1.0", "context": "cameravms", "method": "create",
-		"params": map[string]any{"streamProfile": []map[string]string{{"name": p.Name, "description": "Created by Camera VMS", "parameters": params}}},
+		"apiVersion": "1.0", "context": "nave", "method": "create",
+		"params": map[string]any{"streamProfile": []map[string]string{{"name": p.Name, "description": "Created by NAVE", "parameters": params}}},
 	})
 	data, _, err := c.call(ctx, http.MethodPost, "/axis-cgi/streamprofile.cgi", body, "application/json")
 	if err != nil {

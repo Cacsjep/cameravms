@@ -7,19 +7,19 @@ description: Add cameras, edit them, name their channels and set how long they k
 Go to **Configuration** (top right), **Devices**. Every camera is one row: name, address, model, AXIS OS, storage
 with its use, how long recordings are kept, and the number of recording rules.
 
-![The Devices page](/cameravms/screens/devices.png)
+![The Devices page](/nave/screens/devices.png)
 
 ## Add cameras
 
 Press the **plus** button at the top right. The dialog has two tabs that share one account at the bottom.
 
-![Discover tab](/cameravms/screens/add-discover.png)
+![Discover tab](/nave/screens/add-discover.png)
 
 - **Discover** lists the Axis cameras the host found on its own network (cameras already added are left out).
   Type in the search field to filter by model, address or serial; **Select All** picks what is shown.
 - **Manual** takes addresses: one per row, or paste a list. Use `address:port` for a port other than 443.
 
-![Manual tab](/cameravms/screens/add-manual.png)
+![Manual tab](/nave/screens/add-manual.png)
 
 Enter the **user and password** the app should use on these cameras (an admin account, so it can read recordings
 and write rules), then press **Verify**. Each camera is checked, six at a time, and its row shows the AXIS OS
@@ -33,7 +33,7 @@ correct the account and verify again.
 
 Click a row to open its panel on the right:
 
-![A camera's panel](/cameravms/screens/device.png)
+![A camera's panel](/nave/screens/device.png)
 
 - **Name, address, user, password**: leave the password empty to keep the stored one. A changed address or
   account is checked before it is saved.
@@ -44,7 +44,7 @@ Click a row to open its panel on the right:
   camera later show up the next time you save the camera.
 - **Storage**: for each SD card and network share, **Keep recordings** for a number of days (1 to 7000) or
   **Until full**. An empty SD slot is not shown when the camera records to a network share.
-- **Recording rules**: see [Recording rules](/cameravms/docs/rules/).
+- **Recording rules**: see [Recording rules](/nave/docs/rules/).
 
 To remove a camera, press the red button at the top of the panel twice. Its recordings and rules stay on the
 camera.

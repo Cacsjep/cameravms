@@ -1,6 +1,6 @@
 import type { Api, AppSettings, ClockState, Condition, Device, Found, PtzInfo, Rule, Segment, StreamProfile, VerifyResult, View } from './types'
 
-// The real client. The page lives at /local/cameravms/ui/ on the camera, and every API path sits one level
+// The real client. The page lives at /local/nave/ui/ on the camera, and every API path sits one level
 // up (../api/op, ../ws/op, ../api/admin): each is its own reverse-proxy path with its own minimum role, and
 // the backend refuses a route reached through another one. Under the Vite dev server ../api is /api.
 // The camera's own login protects all of it.

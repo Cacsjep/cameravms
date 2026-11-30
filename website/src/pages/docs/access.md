@@ -4,7 +4,7 @@ title: Accounts and security
 description: Who can see and change what, and what the app keeps.
 ---
 
-Camera VMS has no user accounts of its own: you log in with the **host camera's** accounts.
+NAVE has no user accounts of its own: you log in with the **host camera's** accounts.
 
 | Role on the host camera | Can |
 | --- | --- |

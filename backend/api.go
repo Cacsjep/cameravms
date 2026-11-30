@@ -54,6 +54,7 @@ type server struct {
 	mu       sync.Mutex
 	local    *storedDevice // the host camera, once it has answered
 	localCam *camera
+	ready    chan struct{} // closed once the host camera is known (at once in dev mode)
 	cams     map[string]*camera // by device id, kept so the digest challenge is reused
 	clk      clocks
 	cache    map[string]cached
@@ -68,11 +69,19 @@ type cachedRecs struct {
 
 func newServer(st *store, dev bool, maxRelays int) *server {
 	return &server{st: st, dev: dev, relays: make(chan struct{}, maxRelays), cams: map[string]*camera{}, cache: map[string]cached{}, recs: map[string]cachedRecs{},
-		clk: clocks{state: map[string]ClockState{}, wake: make(chan struct{}, 1)}}
+		clk: clocks{state: map[string]ClockState{}, wake: make(chan struct{}, 1)}, ready: make(chan struct{})}
 }
+
+// localWait is how long a request waits for the host camera right after the app started, so a page
+// opened in that moment does not get a device list without it.
+const localWait = 15 * time.Second
 
 // devices lists the host camera first, then the added ones.
 func (s *server) devices() []storedDevice {
+	select {
+	case <-s.ready:
+	case <-time.After(localWait):
+	}
 	state := s.st.read()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,13 +312,13 @@ func readJSON(r *http.Request, v any) error {
 
 var apiPrefixes = []string{"/api/op/", "/api/admin/", "/ws/op/"}
 
-// The camera's reverse proxy forwards the whole path, /local/cameravms/<apiPath>/..., to the backend.
+// The camera's reverse proxy forwards the whole path, /local/nave/<apiPath>/..., to the backend.
 // Each apiPath in the manifest has its own access level ("ui", "api/op" and "ws/op" for operators,
 // "api/admin" for admins), so an API route is only served when it sits directly under the app's home:
-// then the proxy path it came through is the route's own. /local/cameravms/ui/api/admin/... came through
+// then the proxy path it came through is the route's own. /local/nave/ui/api/admin/... came through
 // "ui" with operator access and is refused.
 const (
-	appHome = "/local/cameravms"
+	appHome = "/local/nave"
 	uiMount = appHome + "/ui"
 )
 

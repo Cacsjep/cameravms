@@ -6,7 +6,7 @@ description: Theme, how pictures fit their tiles, stream details and certificate
 
 Go to Configuration, **General**.
 
-![General settings](/cameravms/screens/general.png)
+![General settings](/nave/screens/general.png)
 
 | Setting | Meaning |
 | --- | --- |
