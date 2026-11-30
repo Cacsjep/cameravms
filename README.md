@@ -17,6 +17,11 @@ host camera's own login. Needs AXIS OS 12 or later.
 Then open `https://<camera>/local/cameravms/ui/`. Building needs Node, Go, Docker and
 [goxisbuilder](https://github.com/Cacsjep/goxisbuilder); GitHub Actions builds both architectures.
 
+## Website
+
+`website/` holds the project page with downloads and the changelog (`CHANGELOG.md`):
+`cd website; npm install; npm run dev`.
+
 ## More
 
 `CLAUDE.md` describes the design, the decisions and how to develop and test.

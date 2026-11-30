@@ -1,0 +1,31 @@
+---
+import Base from '../../layouts/Base.astro';
+import Icon from '../../components/Icon.astro';
+import { docs } from '../../lib/docs';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+<Base title="Docs - Camera VMS" description="How to install and use Camera VMS: live view, playback, export, cameras, recording rules, views and settings." page="docs">
+	<header class="head">
+		<h1>Docs</h1>
+		<p class="lead">How to install Camera VMS and use every part of it.</p>
+	</header>
+	<div class="group grid">
+		{docs.map((d) => (
+			<a class="strip link" href={`${base}docs/${d.slug}/`}>
+				<span class="go"><Icon name={d.icon} /></span>
+				<span class="grow"><span class="title">{d.title}</span><span class="sub">{d.sub}</span></span>
+			</a>
+		))}
+	</div>
+</Base>
+
+<style>
+	.head { padding: 40px 4px 28px; }
+	h1 { font-size: clamp(32px, 5vw, 48px); font-weight: 700; }
+	.lead { margin: 12px 0 0; color: var(--sec); font-size: 17px; }
+	.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+	.link { text-decoration: none; transition: background 0.15s; }
+	.link:hover { background: var(--group); }
+	@media (max-width: 860px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+	@media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+</style>

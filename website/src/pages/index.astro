@@ -1,0 +1,153 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import { assetFor, latestRelease, releasePage, repo, repoUrl, targets } from '../lib/release';
+
+const release = await latestRelease();
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const mb = (n?: number) => (n ? `${(n / 1e6).toFixed(1)} MB` : '');
+
+const features = [
+	{ icon: 'mdiViewGridOutline', title: 'Live view', sub: 'Tile grids, pages and saved views.', doc: 'live' },
+	{ icon: 'mdiHistory', title: 'Playback', sub: 'All recordings on one timeline, 0.5x to 8x.', doc: 'archive' },
+	{ icon: 'mdiExport', title: 'Export', sub: 'Mark a range and download it.', doc: 'archive' },
+	{ icon: 'mdiRecordCircleOutline', title: 'Recording rules', sub: "Edit each camera's rules.", doc: 'rules' },
+	{ icon: 'mdiMagnify', title: 'Add cameras', sub: 'Search the network or type addresses.', doc: 'cameras' },
+	{ icon: 'mdiPanHorizontal', title: 'PTZ', sub: 'Move, zoom and presets on the tile.', doc: 'live' },
+] as const;
+
+const shots = [
+	{ src: 'live.png', title: 'Live', sub: 'Every camera in tile grids, with PTZ on the tile.' },
+	{ src: 'archive.png', title: 'Archive', sub: 'All recordings on one timeline, with the speed ring around play.' },
+	{ src: 'devices.png', title: 'Devices', sub: 'Storage, retention, rules and every problem at a glance.' },
+	{ src: 'trigger.png', title: 'Recording rules', sub: 'Pick the trigger from the events the camera offers right now.' },
+];
+---
+<Base title="Camera VMS - a small VMS inside an Axis camera" description="An ACAP that turns one Axis camera into a small video management system for several Axis cameras: live view, playback, export, recording rules and PTZ, in the browser." page="home">
+	<section class="hero">
+		<p class="kicker">ACAP for Axis cameras · AXIS OS 12 and later</p>
+		<h1>A small VMS that lives<br />inside one of your cameras.</h1>
+		<p class="lead">
+			Camera VMS turns one Axis camera into the video management system for several: live view, playback of every
+			camera's own recordings on one timeline, export, recording rules and PTZ, in the browser. No server, no client,
+			no cloud.
+		</p>
+		<div class="actions">
+			<a class="pill primary" href="#download"><Icon name="mdiDownload" />Download{release.version && ` ${release.version}`}</a>
+			<a class="pill" href={`${base}docs/`}>Docs</a>
+		</div>
+	</section>
+
+	<h2 class="cap">What it does</h2>
+	<div class="group features">
+		{features.map((f) => (
+			<a class="strip link" href={`${base}docs/${f.doc}/`}>
+				<span class="go"><Icon name={f.icon} /></span>
+				<span class="grow"><span class="title">{f.title}</span><span class="sub">{f.sub}</span></span>
+			</a>
+		))}
+	</div>
+
+	<h2 class="cap">Looks like this</h2>
+	<div class="shots">
+		{shots.map((s) => (
+			<figure class="shot">
+				<img src={`${base}screens/${s.src}`} alt={s.title} width="1400" height="900" loading="lazy" />
+				<figcaption><b>{s.title}</b> {s.sub}</figcaption>
+			</figure>
+		))}
+	</div>
+
+	<h2 class="cap" id="download">Download</h2>
+	<div class="group" data-release={repo}>
+		{targets.map((t) => {
+			const a = assetFor(release.assets, t.arch);
+			return (
+				<div class="strip dl" data-arch={t.arch}>
+					<span class="go"><Icon name="mdiChip" /></span>
+					<span class="grow">
+						<span class="title">{t.arch} <span class="badge" data-signed hidden={!a?.signed}>Signed</span></span>
+						<span class="sub">{t.title} · {t.note}</span>
+					</span>
+					<span class="meta" data-meta>{a ? `${release.version} · ${mb(a.size)}` : ''}</span>
+					<a class="pill primary" data-link href={a?.browser_download_url ?? releasePage}>
+						<Icon name="mdiDownload" /><span data-label>{a ? '.eap' : 'Releases'}</span>
+					</a>
+				</div>
+			);
+		})}
+	</div>
+	<p class="note" data-none hidden={release.assets.length > 0}>
+		There is no release yet. Builds of every change are on <a href={`${repoUrl}/actions`}>GitHub Actions</a>.
+	</p>
+
+	<h2 class="cap">Install</h2>
+	<ol class="group steps">
+		<li class="strip"><span class="go num">1</span><span class="grow"><span class="title">Pick the host camera</span><span class="sub">Any Axis camera with AXIS OS 12 or later. It hosts the app; the other cameras only need to be reachable from it.</span></span></li>
+		<li class="strip"><span class="go num">2</span><span class="grow"><span class="title">Install the .eap</span><span class="sub">In the camera's web interface under Apps, Add app.</span></span></li>
+		<li class="strip"><span class="go num">3</span><span class="grow"><span class="title">Open it</span><span class="sub">Start the app and click Open, or go to <code>https://&lt;camera&gt;/local/cameravms/ui/</code> and log in with the camera's account. Then see the <a href={`${base}docs/`}>docs</a>.</span></span></li>
+		<li class="strip"><span class="go num">4</span><span class="grow"><span class="title">Add your cameras</span><span class="sub">Configuration, Devices, the plus button: search the network or type addresses.</span></span></li>
+	</ol>
+
+	<footer class="foot">
+		<span>Open source under the AGPL-3.0 · <a href={repoUrl}>GitHub</a> · <a href={`${repoUrl}/blob/master/backend/LICENSE`}>Licences</a></span>
+		<span>Axis, AXIS OS and ACAP are trademarks of Axis AB. Camera VMS is not made by Axis.</span>
+	</footer>
+</Base>
+
+<script>
+	// The latest release again in the browser, so a new release shows without a rebuild of the site.
+	const box = document.querySelector<HTMLElement>('[data-release]');
+	const repo = box?.dataset.release;
+	if (box && repo) {
+		fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((r) => {
+				if (!r?.assets?.length) return;
+				for (const row of box.querySelectorAll<HTMLElement>('[data-arch]')) {
+					const arch = row.dataset.arch!;
+					const signed = r.assets.find((a: any) => new RegExp(`_${arch}_signed\\.eap$`, 'i').test(a.name));
+					const asset = signed ?? r.assets.find((a: any) => new RegExp(`_${arch}\\.eap$`, 'i').test(a.name));
+					if (!asset) continue;
+					row.querySelector<HTMLAnchorElement>('[data-link]')!.href = asset.browser_download_url;
+					row.querySelector('[data-label]')!.textContent = '.eap';
+					row.querySelector('[data-meta]')!.textContent = `${r.tag_name} · ${(asset.size / 1e6).toFixed(1)} MB`;
+					row.querySelector<HTMLElement>('[data-signed]')!.hidden = !signed;
+				}
+				document.querySelector<HTMLElement>('[data-none]')!.hidden = true;
+			})
+			.catch(() => undefined);
+	}
+</script>
+
+<style>
+	.hero { padding: 40px 4px 8px; }
+	.kicker { margin: 0 0 14px; color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+	h1 { font-size: clamp(32px, 5.2vw, 56px); line-height: 1.05; font-weight: 700; }
+	.lead { max-width: 640px; margin: 18px 0 0; color: var(--sec); font-size: 18px; line-height: 1.5; }
+	.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+	.shot { margin: 0; }
+	.shot img { display: block; width: 100%; height: auto; border-radius: var(--r); box-shadow: 0 0 0 1px var(--sep); background: #000; }
+	.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+	.shots figcaption { margin-top: 10px; color: var(--sec); font-size: 14px; }
+	.shots figcaption b { color: var(--text); font-weight: 600; }
+	.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+	.link { text-decoration: none; transition: background 0.15s; }
+	.link:hover { background: var(--group); }
+	.dl .meta { color: var(--sec); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.dl .pill { height: 40px; }
+	.badge { margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 600; vertical-align: 1px; }
+	.note { margin: 12px 4px 0; color: var(--sec); font-size: 14px; }
+	.steps { margin: 0; padding: 0; list-style: none; }
+	.num { color: var(--on-fill) !important; background: var(--accent) !important; font-weight: 700; }
+	.foot { display: flex; flex-direction: column; gap: 4px; margin-top: 56px; padding: 0 4px; color: var(--sec); font-size: 13px; }
+	@media (max-width: 860px) {
+		.shots { grid-template-columns: minmax(0, 1fr); }
+		.features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	}
+	@media (max-width: 640px) {
+		.features { grid-template-columns: minmax(0, 1fr); }
+		.dl { flex-wrap: wrap; }
+		.dl .meta { order: 3; width: 100%; padding-left: 52px; }
+	}
+</style>

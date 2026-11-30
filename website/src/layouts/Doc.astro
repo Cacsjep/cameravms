@@ -1,0 +1,77 @@
+---
+// A docs page: the page list on the left (strips, as in the app), the text on the right.
+import Base from './Base.astro';
+import Icon from '../components/Icon.astro';
+import { docs } from '../lib/docs';
+
+const { frontmatter } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const here = Astro.url.pathname.replace(/\/$/, '').split('/').pop();
+const i = docs.findIndex((d) => d.slug === here);
+const prev = docs[i - 1];
+const next = docs[i + 1];
+---
+<Base title={`${frontmatter.title} - Camera VMS docs`} description={frontmatter.description} page="docs" wide>
+	<div class="docs">
+		<nav class="side" aria-label="Docs">
+			<a class="cap" href={`${base}docs/`}>Docs</a>
+			{docs.map((d) => (
+				<a class:list={['item', { on: d.slug === here }]} href={`${base}docs/${d.slug}/`} aria-current={d.slug === here ? 'page' : undefined}>
+					<Icon name={d.icon} size={18} />{d.title}
+				</a>
+			))}
+		</nav>
+		<article class="prose">
+			<h1>{frontmatter.title}</h1>
+			{frontmatter.description && <p class="lead">{frontmatter.description}</p>}
+			<slot />
+			<div class="pager">
+				{prev ? <a class="strip pg" href={`${base}docs/${prev.slug}/`}><span class="sub">Previous</span><span class="title">{prev.title}</span></a> : <span />}
+				{next && <a class="strip pg nx" href={`${base}docs/${next.slug}/`}><span class="sub">Next</span><span class="title">{next.title}</span></a>}
+			</div>
+		</article>
+	</div>
+</Base>
+
+<style is:global>
+	.docs { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
+	.side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+	.side .cap { margin: 0 0 8px 12px; text-decoration: none; }
+	.side .item { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 12px; color: var(--sec); text-decoration: none; font-size: 14px; font-weight: 500; transition: background 0.15s, color 0.15s; }
+	.side .item svg { flex: none; }
+	.side .item:hover { background: var(--strip); color: var(--text); }
+	.side .item.on { background: var(--group); color: var(--text); }
+	.side .item.on svg { color: var(--accent); }
+
+	.prose { max-width: 760px; min-width: 0; }
+	.prose h1 { font-size: clamp(30px, 4vw, 40px); font-weight: 700; }
+	.prose .lead { margin: 10px 0 8px; color: var(--sec); font-size: 17px; }
+	.prose h2 { margin: 40px 0 10px; font-size: 22px; font-weight: 700; }
+	.prose h3 { margin: 26px 0 6px; font-size: 16px; font-weight: 600; }
+	.prose p, .prose li { color: #d8d8dc; font-size: 15.5px; line-height: 1.6; }
+	.prose p { margin: 10px 0; }
+	.prose ul, .prose ol { margin: 10px 0; padding-left: 22px; }
+	.prose li { margin: 4px 0; }
+	.prose li::marker { color: var(--accent); }
+	.prose strong { color: var(--text); font-weight: 600; }
+	.prose a { color: var(--accent); text-underline-offset: 3px; }
+	.prose img { display: block; width: 100%; height: auto; margin: 18px 0 6px; border-radius: var(--r); box-shadow: 0 0 0 1px var(--sep); }
+	.prose kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 6px; background: var(--surface); box-shadow: inset 0 -1px 0 var(--sep); font: 600 12px/1.6 inherit; text-align: center; }
+	/* A note: a quiet strip with a yellow edge. */
+	.prose blockquote { margin: 16px 0; padding: 10px 16px; border-radius: var(--r); background: var(--strip); box-shadow: inset 3px 0 0 var(--accent); }
+	.prose blockquote p { margin: 4px 0; color: var(--text); }
+	.prose table { width: 100%; margin: 14px 0; border-collapse: separate; border-spacing: 0 3px; font-size: 14.5px; }
+	.prose th { padding: 4px 14px; color: var(--sec); font-size: 13px; font-weight: 500; text-align: left; }
+	.prose td { padding: 10px 14px; background: var(--strip); color: #d8d8dc; vertical-align: top; }
+	.prose td:first-child { border-radius: 12px 0 0 12px; color: var(--text); font-weight: 600; white-space: nowrap; }
+	.prose td:last-child { border-radius: 0 12px 12px 0; }
+	.pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 56px; }
+	.pg { flex-direction: column; align-items: flex-start; gap: 0; min-width: 200px; text-decoration: none; transition: background 0.15s; }
+	.pg:hover { background: var(--group); }
+	.pg.nx { align-items: flex-end; margin-left: auto; }
+	@media (max-width: 860px) {
+		.docs { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+		.side { position: static; flex-direction: row; flex-wrap: wrap; }
+		.side .cap { width: 100%; }
+	}
+</style>

@@ -193,6 +193,21 @@ a camera that went offline as failed; certificate pinning on first use (today on
 an audit log of device, rule and export actions (today the system log); "AXIS OS too old", "Too many
 streams" and "Codec not supported" as pane states; mDNS search is built but unproven on real networks.
 
+## Website and changelog
+
+- `website/` is an Astro site in the app's own look (black surface, notches, strips, yellow accent; tokens
+  copied from `src/style.css`). `cd website; npm install; npm run dev` (or `npm run build; npx astro preview`)
+  shows it at `http://localhost:4321/cameravms/`. Published by `.github/workflows/pages.yml` to
+  https://cacsjep.github.io/cameravms/ on pushes to `website/` or `CHANGELOG.md` and after a release build.
+- Downloads: the latest GitHub release is read at build time and again in the browser (`src/lib/release.ts`).
+  One row per architecture, matched by file name `CameraVMS_<tag>_<arch>.eap`; a signed build named
+  `CameraVMS_<tag>_<arch>_signed.eap` wins and gets a "Signed" badge (signed releases are planned).
+- Screenshots in `website/public/screens/` are taken from the fake data (never from real cameras: they show
+  people and homes). Retake them with headless Edge against `npm run dev` when the UI changes.
+- `CHANGELOG.md` (Keep a Changelog) is the one text for the site's changelog page and the release notes:
+  new entries under `## [Unreleased]`, one plain line each (what the user gets). A release renames that
+  section to `## [x.y.z] - date` and tags `vx.y.z`; the release job copies that section into the release.
+
 ## Committing
 
 Commit only when the user asks. Never commit `.env`, `backend/dev.json`, `build/`, `backend/ui/*`.

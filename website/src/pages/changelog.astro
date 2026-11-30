@@ -1,0 +1,61 @@
+---
+import Base from '../layouts/Base.astro';
+import { changelog, inline } from '../lib/changelog';
+import { repoUrl } from '../lib/release';
+
+const versions = changelog();
+const released = versions.filter((v) => !v.unreleased);
+const next = versions.find((v) => v.unreleased && v.sections.some((s) => s.items.length));
+---
+<Base title="Changelog - Camera VMS" description="What changed in every Camera VMS release, newest first." page="changelog">
+	<header class="head">
+		<h1>Changelog</h1>
+		<p class="lead">What changed in every release, newest first. The same text is in the release notes on <a href={`${repoUrl}/releases`}>GitHub</a>.</p>
+	</header>
+
+	{next && (
+		<section class="version">
+			<div class="vhead"><h2>In development</h2><span class="tag">Not released yet</span></div>
+			{next.sections.map((s) => (
+				<>
+					<h3 class="cap">{s.title}</h3>
+					<ul class="group">{s.items.map((i) => <li class="strip"><span class="dot" data-kind={s.title.toLowerCase()} /><span class="grow" set:html={inline(i)} /></li>)}</ul>
+				</>
+			))}
+		</section>
+	)}
+
+	{released.map((v) => (
+		<section class="version" id={v.version.replace(/[^\w-]/g, '')}>
+			<div class="vhead"><h2>{v.version}</h2>{v.date && <span class="date">{v.date}</span>}</div>
+			{v.sections.map((s) => (
+				<>
+					<h3 class="cap">{s.title}</h3>
+					<ul class="group">{s.items.map((i) => <li class="strip"><span class="dot" data-kind={s.title.toLowerCase()} /><span class="grow" set:html={inline(i)} /></li>)}</ul>
+				</>
+			))}
+		</section>
+	))}
+
+	{!released.length && !next && <p class="lead">Nothing yet.</p>}
+</Base>
+
+<style>
+	.head { padding: 40px 4px 0; }
+	h1 { font-size: clamp(32px, 5vw, 48px); font-weight: 700; }
+	.lead { max-width: 640px; margin: 14px 0 0; color: var(--sec); font-size: 17px; }
+	.version { margin-top: 48px; }
+	.vhead { display: flex; align-items: baseline; gap: 12px; padding: 0 4px; }
+	.vhead h2 { font-size: 24px; font-weight: 700; }
+	.date { color: var(--sec); font-size: 14px; font-variant-numeric: tabular-nums; }
+	.tag { padding: 3px 10px; border-radius: 999px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 600; }
+	.version .cap { margin-top: 20px; }
+	ul.group { margin: 0; padding: 0; list-style: none; }
+	.strip { min-height: 48px; font-size: 15px; }
+	/* One quiet dot per kind of change: added yellow, changed blue, fixed white, removed red. */
+	.dot { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--sec); }
+	.dot[data-kind='added'] { background: var(--accent); }
+	.dot[data-kind='changed'] { background: var(--rec); }
+	.dot[data-kind='fixed'] { background: var(--text); }
+	.dot[data-kind='removed'], .dot[data-kind='security'] { background: #ff6961; }
+</style>

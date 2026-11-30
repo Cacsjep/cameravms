@@ -110,6 +110,17 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Release notes from CHANGELOG.md
+        # The section "## [<version>] - <date>" of the tag (v1.2.3 -> 1.2.3), up to the next version.
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '/^## \[/ { p = index($0, "[" v "]") > 0; next } p' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "See CHANGELOG.md." > notes.md; fi
+
       - uses: actions/download-artifact@v4
         with:
           path: downloads
@@ -125,4 +136,5 @@ jobs:
           gh release create "${{ github.ref_name }}" \
             --repo "${{ github.repository }}" \
             --title "${{ github.ref_name }}" \
+            --notes-file notes.md \
             downloads/*/*.eap "${{ github.ref_name }}.zip"

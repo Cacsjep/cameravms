@@ -11,3 +11,4 @@ backend/*.json
 backend/localdata
 backend/ui/*
 !backend/ui/.gitkeep
+website/.astro
