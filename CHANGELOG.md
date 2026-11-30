@@ -6,6 +6,8 @@ section to its version and date. Each entry is one short line in plain words (wh
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 ### Added
 
 - Live view in tile grids across several Axis cameras, with automatic pages and saved views.
