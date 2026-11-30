@@ -11,7 +11,18 @@ Then open http://localhost:5173. Add `?role=operator` to the URL to see the read
 - `src/api/fake.ts` implements it in memory. Replace it in `src/api/index.ts` when the Go backend exists.
 - Arrow keys or swipe change the page or view. Space plays or pauses in Archive.
 - In Archive the watched time stays at the centre: drag the timeline to move through time, scroll to zoom, click the time to pick a date. Export lets you drag a range and export it.
-- Configuration → Devices: click a camera to edit it and its recording rules in the side panel. The plus button searches the network; pick several cameras, verify and add them in one go. In the fake network, 192.168.1.36 refuses the account, to show a failed check.
+- Configuration → Devices: click a camera to edit it and its recording rules in the side panel. The plus button opens the Add cameras dialog: Discover lists what the network search found, Manual takes typed or pasted addresses; both share one account and verify six at a time. In the fake network, 192.168.1.36 refuses the account, 192.168.1.1 is not an Axis device and 192.168.1.200 does not answer.
+- Live tiles: on hover, snapshot (JPEG), sound on/off (cameras with audio) and the stream profile (remembered per
+  browser and camera); PTZ cameras get a pad (hold an arrow to move, zoom, home, presets). Configuration → General →
+  Video diagnostics shows resolution, frame rate, codec and bitrate on every tile.
+- Archive: rewind / fast forward by 60, 30, 10 or 5 minutes, previous / next clip, and a speed ring around play
+  (0.5× to 8×: drag, click, wheel or arrow keys; the camera is asked for the speed with RTSP "Scale"). Gaps
+  between clips are skipped while playing.
+- A camera's channels are its enabled view areas (VAPIX `Image.I<n>`, as in OADM): extra view areas and quad /
+  group views are channels too, named "<device> · <camera's name>" unless renamed in the device panel.
+- Devices shows an orange clock on a camera whose clock differs from the host by more than 2 s (checked every
+  10 s while the app is open); recording times are corrected by the measured offset.
+- The rule editor's Trigger opens a search over the events the camera offers right now.
 - `_to_delete/` holds files that are no longer used; delete it.
 
 The camera icon is "cctv" from Lucide (ISC licence); all other icons are our own.
@@ -38,7 +49,7 @@ In a second terminal create `.env.local` with `VITE_BACKEND=http://localhost:271
 and add a camera in Configuration → Devices. `dev.json` holds the camera passwords; it is ignored by git.
 In this mode there is no host camera and no network search across subnets other than the PC's own.
 
-**On a camera.** `.uild.ps1` builds the UI, embeds it in the backend and builds the `.eap` into `build/`
+**On a camera.** `.\build.ps1` builds the UI, embeds it in the backend and builds the `.eap` into `build/`
 with [goxisbuilder](https://github.com/Cacsjep/goxisbuilder) (SDK 12.5.0, aarch64; `-Arch armv7hf` for older
 cameras). It needs Docker and `go install github.com/Cacsjep/goxisbuilder@latest`. `backend/` is the app
 folder (main package, `manifest.json`, `LICENSE`, `html/`); `go.mod` sits at the project root because

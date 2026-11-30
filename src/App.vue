@@ -2,7 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { route } from './router'
 import { api } from './api'
-import { fail, refresh, store } from './store'
+import { fail, refresh, store, watchClocks } from './store'
 import Icon from './components/Icon.vue'
 import ViewPage from './pages/ViewPage.vue'
 import ConfigDevices from './pages/ConfigDevices.vue'
@@ -15,6 +15,7 @@ onMounted(async () => {
   store.role = await api.role()
   await refresh().catch(fail)
   store.ready = true
+  watchClocks()
 })
 
 const page = computed(() => {

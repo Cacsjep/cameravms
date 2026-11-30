@@ -29,6 +29,7 @@ func main() {
 	if !*dev {
 		go s.findLocal()
 	}
+	go s.watchClocks(context.Background())
 	srv := &http.Server{Addr: *addr, Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("Camera VMS listening on %s", *addr)
 	log.Fatal(srv.ListenAndServe())
@@ -43,16 +44,13 @@ func (s *server) findLocal() {
 			cam := &camera{address: localAddress, user: user, pass: pass, local: true}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			info, ierr := cam.info(ctx)
-			var rotations []int
+			var areas []viewArea
 			if ierr == nil {
-				rotations, ierr = cam.channels(ctx)
+				areas, ierr = cam.viewAreas(ctx)
 			}
 			cancel()
 			if ierr == nil {
-				channels := make([]Channel, len(rotations))
-				for i, r := range rotations {
-					channels[i].Rotation = r
-				}
+				channels := channelsFrom(areas)
 				d := storedDevice{ID: info.Serial, Name: info.Model, Model: info.Model, Address: "This camera", Firmware: info.Firmware, Channels: channels}
 				s.mu.Lock()
 				s.local, s.localCam = &d, cam

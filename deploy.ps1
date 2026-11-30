@@ -15,8 +15,8 @@ if (-not $eap) { throw 'No .eap found. Run .\build.ps1 first' }
 $auth = "$($cfg.CAMERA_USER):$($cfg.CAMERA_PASS)"
 $base = "https://$($cfg.CAMERA)/axis-cgi/applications"
 
-function Invoke-Camera([string]$what, [string[]]$curlArgs) {
-  $out = curl.exe -sS -k -m 120 --anyauth -u $auth @curlArgs
+function Invoke-Camera([string]$what, [string[]]$curlArgs, [int]$seconds = 60) {
+  $out = curl.exe -sS -k -m $seconds --anyauth -u $auth @curlArgs
   if ($LASTEXITCODE) { throw "$what failed: curl exit $LASTEXITCODE" }
   "$out".Trim()
 }
@@ -26,7 +26,8 @@ Write-Host 'Allowing unsigned apps:' (Invoke-Camera 'AllowUnsigned' @("$base/con
 # Stop a running copy first; "Error: 6" or similar here only means it was not running or not installed.
 Write-Host 'Stopping the old version:' (Invoke-Camera 'Stop' @("$base/control.cgi?action=stop&package=cameravms"))
 Write-Host "Installing $($eap.Name) on $($cfg.CAMERA)"
-$answer = Invoke-Camera 'Upload' @('-F', "packfil=@build/$($eap.Name)", "$base/upload.cgi")
+# Installing can take minutes while the camera is busy; cutting it short leaves no app at all.
+$answer = Invoke-Camera 'Upload' @('-F', "packfil=@build/$($eap.Name)", "$base/upload.cgi") 600
 Write-Host $answer
 if ($answer -notmatch '^OK') { throw "The camera refused the package: $answer" }
 # "Error: 6" means already running, which is fine.

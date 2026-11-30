@@ -2,6 +2,13 @@
 // Every icon in the app is a Material Design Icon (pictogrammers.com, Apache 2.0), bundled from @mdi/js. Nothing is loaded from the network.
 import {
   mdiAccountOutline,
+  mdiFastForward,
+  mdiRewind,
+  mdiCameraOutline,
+  mdiDotsHorizontal,
+  mdiInformationOutline,
+  mdiVolumeHigh,
+  mdiVolumeOff,
   mdiLoading,
   mdiLockOutline,
   mdiOpenInNew,
@@ -35,9 +42,14 @@ import {
   mdiViewDashboardOutline,
   mdiViewGridOutline,
   mdiWeb,
+  mdiChevronUp,
+  mdiHomeOutline,
+  mdiBookmarkOutline,
+  mdiMagnifyPlusOutline,
+  mdiMagnifyMinusOutline,
 } from '@mdi/js'
 
-type IconName = 'config' | 'views' | 'plus' | 'close' | 'trash' | 'back' | 'chevron' | 'down' | 'eye' | 'eye-off' | 'sd' | 'share' | 'clock' | 'infinity' | 'rec' | 'warn' | 'check' | 'pause' | 'play' | 'prev' | 'next' | 'camera' | 'search' | 'refresh' | 'theme' | 'aspect' | 'grid' | 'tag' | 'web' | 'user' | 'key' | 'spinner' | 'lock' | 'open'
+type IconName = 'config' | 'views' | 'plus' | 'close' | 'trash' | 'back' | 'chevron' | 'down' | 'eye' | 'eye-off' | 'sd' | 'share' | 'clock' | 'infinity' | 'rec' | 'warn' | 'check' | 'pause' | 'play' | 'prev' | 'next' | 'camera' | 'search' | 'refresh' | 'theme' | 'aspect' | 'grid' | 'tag' | 'web' | 'user' | 'key' | 'spinner' | 'lock' | 'open' | 'info' | 'snapshot' | 'sound' | 'mute' | 'more' | 'up' | 'home' | 'preset' | 'zoom-in' | 'zoom-out' | 'rewind' | 'forward'
 
 const paths: Record<IconName, string> = {
   config: mdiTune,
@@ -74,6 +86,18 @@ const paths: Record<IconName, string> = {
   spinner: mdiLoading,
   lock: mdiLockOutline,
   open: mdiOpenInNew,
+  rewind: mdiRewind,
+  forward: mdiFastForward,
+  info: mdiInformationOutline,
+  snapshot: mdiCameraOutline,
+  sound: mdiVolumeHigh,
+  mute: mdiVolumeOff,
+  more: mdiDotsHorizontal,
+  up: mdiChevronUp,
+  home: mdiHomeOutline,
+  preset: mdiBookmarkOutline,
+  'zoom-in': mdiMagnifyPlusOutline,
+  'zoom-out': mdiMagnifyMinusOutline,
 }
 // Icons that sit inside text lines and fields are a little smaller than the ones in buttons.
 const small: IconName[] = ['eye', 'eye-off', 'sd', 'share', 'clock', 'infinity', 'rec', 'warn', 'search', 'refresh', 'tag', 'web', 'user', 'key']

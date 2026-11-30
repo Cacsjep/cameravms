@@ -1,4 +1,4 @@
-import type { Api, AppSettings, Device, Found, Rule, Segment, StreamProfile, VerifyResult, View } from './types'
+import type { Api, AppSettings, ClockState, Condition, Device, Found, PtzInfo, Rule, Segment, StreamProfile, VerifyResult, View } from './types'
 
 // The real client. The page lives at /local/cameravms/ui/ on the camera, and every API path sits one level
 // up (../api/op, ../ws/op, ../api/admin): each is its own reverse-proxy path with its own minimum role, and
@@ -47,6 +47,8 @@ export const realApi: Api = {
     await call('PUT', 'api/admin/settings', settings)
   },
   recordings: (channelId) => call<Segment[]>('GET', 'api/op/recordings?channel=' + enc(channelId)),
+  clocks: () => call<Record<string, ClockState>>('GET', 'api/op/clocks'),
+  conditions: (deviceId) => call<Condition[]>('GET', `api/admin/devices/${enc(deviceId)}/conditions`),
   discover: () => call<Found[]>('POST', 'api/admin/discovery', {}),
   verify: (address, user, password) => call<VerifyResult>('POST', 'api/admin/devices/verify', { address, user, password }),
   async addDevice(address, user, password) {
@@ -93,6 +95,10 @@ export const realApi: Api = {
       }, i * 700)
     })
     return files.map((f) => f.name)
+  },
+  ptzInfo: (deviceId, channel) => call<PtzInfo>('GET', `api/op/devices/${enc(deviceId)}/ptz/presets?channel=${channel}`),
+  async ptz(deviceId, command) {
+    await call('POST', `api/op/devices/${enc(deviceId)}/ptz`, command)
   },
 }
 

@@ -9,6 +9,8 @@ import Icon from '../components/Icon.vue'
 import Timeline from '../components/Timeline.vue'
 import DateTimePicker from '../components/DateTimePicker.vue'
 import VideoTile from '../components/VideoTile.vue'
+import PtzControls from '../components/PtzControls.vue'
+import SpeedDial from '../components/SpeedDial.vue'
 
 const HOUR = 3_600_000
 
@@ -16,6 +18,8 @@ const mode = ref<'live' | 'archive'>('live')
 const now = ref(Date.now())
 const playhead = ref(Date.now() - 2 * HOUR)
 const playing = ref(true)
+/** Archive playback speed, set on the ring around the play button. */
+const speed = ref(1)
 const range = ref<{ from: number; to: number } | null>(null)
 const span = ref(24 * HOUR)
 // Export is a mode: press Export, mark the range, press Export again.
@@ -96,11 +100,20 @@ function pick(i: number) {
 }
 
 watch(tiles, (list) => list.forEach((t) => loadRecordings(t.channel.id)), { immediate: true })
+// Recordings change while one watches: a clip being written grows, new clips appear. Archive reads them
+// again on entering and every 30 seconds.
+function reloadRecordings() {
+  tiles.value.forEach((t) => loadRecordings(t.channel.id, true))
+}
 
 const tracks = computed(() => tiles.value.map((t) => ({ id: t.channel.id, name: t.channel.name, segments: store.recordings[t.channel.id] ?? [] })))
 
 function hasFootage(id: string, t: number) {
   return (store.recordings[id] ?? []).some((s) => s.start <= t && s.end >= t)
+}
+function segmentAt(id: string, t: number) {
+  const list = (store.recordings[id] ?? []).filter((s) => s.recordingId)
+  return list.find((s) => s.start <= t && t < s.end) ?? list.find((s) => s.start <= t && s.end >= t)
 }
 
 // What a pane shows instead of (or over) its picture. Order matters: a camera problem hides everything else.
@@ -111,6 +124,7 @@ function note(t: Tile): Note | undefined {
   if (mode.value === 'archive') {
     if (!t.device.disks.some(usable)) return { text: 'No storage', status: 'warn' }
     if (!hasFootage(t.channel.id, playhead.value)) return { text: 'No recording' }
+    if (state === 'reconnecting') return { text: 'Reconnecting…', status: 'loading', frozen: true }
     return state === 'playing' ? undefined : { text: 'Loading…', status: 'loading' }
   }
   if (state === 'connecting') return { text: 'Connecting…', status: 'loading' }
@@ -120,42 +134,140 @@ function note(t: Tile): Note | undefined {
 
 // Every pane that comes into view starts its stream; a seek or a mode change restarts all of them.
 watch([tiles, mode], () => tiles.value.forEach((t) => connect(t.channel.id)), { immediate: true })
-// Real video. Live asks the camera for H.264; Archive plays the recording under the playhead from where
-// the last seek put it (`anchor`), so the stream is not restarted while the playhead simply runs on.
+// Real video. Live asks the camera for H.264, with the stream profile and sound picked on the tile.
+// Archive plays the recording at `streamAt`: the playhead while it runs, the settled position after a
+// seek. The stream starts where the last seek put it (`anchor`) when that lies in this recording,
+// otherwise at the recording's start: the playhead ran into it. So a tile restarts only on a seek or a
+// new recording, never while the playhead simply runs on, and not for every step of a drag.
 const anchor = ref(playhead.value)
+const streamAt = ref(playhead.value)
+const seq = ref(0)
+const hidden = ref(document.hidden)
+function prefs(t: Tile) {
+  return settings.tiles[t.channel.id] ?? {}
+}
 function stream(t: Tile) {
-  if (fake || !t.device.reachable) return undefined
+  if (fake || !t.device.reachable || hidden.value) return undefined
   const [deviceId, source = '1'] = t.channel.id.split('/')
   const ws = streamUrl(deviceId)
   const media = 'rtsp://localhost/axis-media/media.amp'
-  if (mode.value === 'live') return { ws, rtsp: `${media}?camera=${source}&videocodec=h264` }
-  const seg = (store.recordings[t.channel.id] ?? []).find((s) => s.start <= anchor.value && s.end >= anchor.value && s.recordingId)
+  const p = prefs(t)
+  const audio = t.device.audio && p.audio ? 1 : 0
+  if (mode.value === 'live') {
+    const profile = p.profile && t.device.streamProfiles.some((x) => x.name === p.profile) ? `&streamprofile=${encodeURIComponent(p.profile)}` : ''
+    return { ws, rtsp: `${media}?camera=${source}${profile}&videocodec=h264&audio=${audio}` }
+  }
+  const seg = segmentAt(t.channel.id, streamAt.value)
   if (!seg) return undefined
-  return { ws, rtsp: `${media}?recordingid=${encodeURIComponent(seg.recordingId!)}`, offset: Math.max(0, Math.round((anchor.value - seg.start) / 1000)), paused: !playing.value }
+  const from = anchor.value >= seg.start && anchor.value <= seg.end ? anchor.value : seg.start
+  return {
+    ws,
+    rtsp: `${media}?recordingid=${encodeURIComponent(seg.recordingId!)}&audio=${audio}`,
+    offset: Math.max(0, Math.floor((from - seg.start) / 1000)),
+    paused: !playing.value,
+    seq: seq.value,
+    scale: speed.value,
+  }
 }
-// Resuming continues from where the playhead stands now.
-watch(playing, (on) => on && (anchor.value = playhead.value))
-watch(mode, () => (anchor.value = playhead.value))
+// What the tile's controls show and change. Kept per browser and camera channel.
+function controlsFor(t: Tile) {
+  const p = prefs(t)
+  return {
+    audio: t.device.audio ? !!p.audio : null,
+    profiles: mode.value === 'live' ? t.device.streamProfiles.map((x) => x.name) : null,
+    profile: p.profile && t.device.streamProfiles.some((x) => x.name === p.profile) ? p.profile : '',
+  }
+}
+// PTZ in live view, on channels the camera can pan, tilt or zoom.
+function ptzSource(t: Tile): string | undefined {
+  if (mode.value !== 'live' || !t.device.reachable) return undefined
+  const source = t.channel.id.split('/')[1] ?? '1'
+  return t.device.ptz?.includes(Number(source)) ? source : undefined
+}
+function setPref(t: Tile, patch: { audio?: boolean; profile?: string }) {
+  settings.tiles = { ...settings.tiles, [t.channel.id]: { ...prefs(t), ...patch } }
+}
 
+// While playing, time where no tile has footage is skipped: event recordings are often a few seconds
+// long with long gaps, and playing through the gaps would mostly show "No recording".
+function skipGap() {
+  if (tracks.value.some((t) => hasFootage(t.id, playhead.value))) return
+  const next = tracks.value
+    .flatMap((t) => t.segments.map((s) => s.start))
+    .filter((s) => s > playhead.value)
+    .sort((a, b) => a - b)[0]
+  if (next !== undefined && next < now.value) {
+    playhead.value = next
+    anchor.value = next
+    streamAt.value = next
+  }
+}
+// A new speed restarts the streams where the playhead stands, asking the camera for that speed.
+watch(speed, () => {
+  anchor.value = playhead.value
+  streamAt.value = playhead.value
+  seq.value++
+})
+// Resuming continues from where the playhead stands now.
+watch(playing, (on) => {
+  if (!on) return
+  anchor.value = playhead.value
+  streamAt.value = playhead.value
+})
+watch(mode, (m) => {
+  anchor.value = playhead.value
+  streamAt.value = playhead.value
+  if (m === 'archive') reloadRecordings()
+})
+
+// The playhead follows a drag at once; the streams follow when it rests for a moment, so a drag does
+// not open a stream for every step.
+let seekTimer = 0
 function seek(t: number) {
   playhead.value = t
-  anchor.value = t
   tiles.value.forEach((x) => connect(x.channel.id, 350))
+  clearTimeout(seekTimer)
+  seekTimer = window.setTimeout(() => {
+    seekTimer = 0
+    anchor.value = t
+    streamAt.value = t
+    seq.value++
+  }, 300)
+}
+
+// While playing, the playhead waits for the video: it does not run on while the tiles that have footage
+// are still starting (for up to 8 seconds), so a short clip is not cut off by the next gap skip.
+let waitedMs = 0
+function videoReady() {
+  const due = tiles.value.filter((t) => stream(t) && hasFootage(t.channel.id, playhead.value))
+  return !due.length || due.some((t) => playState(t.channel.id) === 'playing')
+}
+function onVisibility() {
+  hidden.value = document.hidden // streams close while the tab is hidden and reopen when it shows
 }
 
 // Clock: live follows wall time; archive advances the playhead while playing.
 let timer = 0
 let dropTimer = 0
 let pollTimer = 0
+let recTimer = 0
 onMounted(() => {
   timer = window.setInterval(() => {
     const t = Date.now()
-    if (mode.value === 'archive' && playing.value) {
-      playhead.value = Math.min(t, playhead.value + (t - now.value))
+    const dt = Math.min(1000, t - now.value) // a throttled tab does not leap over clips
+    if (mode.value === 'archive' && playing.value && !hidden.value && !seekTimer) {
+      if (fake || videoReady() || (waitedMs += dt) > 8000) {
+        waitedMs = 0
+        playhead.value = Math.min(t, playhead.value + dt * speed.value)
+        streamAt.value = playhead.value
+      }
       if (playhead.value >= t) playing.value = false
+      else skipGap()
     }
     now.value = t
   }, 250)
+  recTimer = window.setInterval(() => mode.value === 'archive' && !hidden.value && reloadRecordings(), 30_000)
+  document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('keydown', onKey)
   // Demo only: one stream breaks for a few seconds now and then, to show the reconnecting state.
   dropTimer = window.setInterval(() => mode.value === 'live' && drop('B8A44F100002/1'), 40_000)
@@ -166,7 +278,10 @@ onBeforeUnmount(() => {
   clearInterval(timer)
   clearInterval(dropTimer)
   clearInterval(pollTimer)
+  clearInterval(recTimer)
+  clearTimeout(seekTimer)
   clearTimeout(toastTimer)
+  document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('keydown', onKey)
 })
 
@@ -204,6 +319,12 @@ function setMode(m: 'live' | 'archive') {
 function toggle(id: string) {
   if (!marking.value) return
   selected.value = selected.value.includes(id) ? selected.value.filter((x) => x !== id) : [...selected.value, id]
+}
+
+// Rewind and fast forward: one button per jump, the biggest outermost, as in acsui. Never past now.
+const JUMPS = [60, 30, 10, 5]
+function skip(minutes: number) {
+  seek(Math.min(now.value, playhead.value + minutes * 60_000))
 }
 
 function jump(dir: 1 | -1) {
@@ -268,15 +389,25 @@ function cancelMark() {
         :note="note(t)?.text" :status="note(t)?.status" :frozen="note(t)?.frozen"
         :fit="settings.fit === 'fit'"
         :portrait="isPortrait(t.channel)"
+        :aspect="t.channel.aspect"
         :selectable="mode === 'archive' && marking"
         :selected="selected.includes(t.channel.id)"
         :highlighted="mode === 'archive' && hover === t.channel.id"
+        :real="!fake"
         :stream="stream(t)"
+        :controls="controlsFor(t)"
+        :diagnostics="settings.diagnostics"
+        :at="mode === 'archive' ? playhead : undefined"
+        :rate="mode === 'archive' ? speed : 1"
         @state="(s) => setState(t.channel.id, s)"
+        @audio="(on) => setPref(t, { audio: on })"
+        @profile="(name) => setPref(t, { profile: name })"
         @pick="toggle(t.channel.id)"
         @dblclick="enlarge(t.channel.id)"
         @hover="(over) => (hover = over ? t.channel.id : null)"
-      />
+      >
+        <PtzControls v-if="ptzSource(t)" :device-id="t.device.id" :source="ptzSource(t)!" />
+      </VideoTile>
     </div>
 
     <Transition name="tray">
@@ -287,9 +418,18 @@ function cancelMark() {
               {{ hms(playhead) }}<small>{{ day(playhead) }}</small>
             </button>
           </span>
-          <button class="pill icon ghost" aria-label="Previous clip" @click="jump(-1)"><Icon name="prev" /></button>
-          <button class="pill icon white" :aria-label="playing ? 'Pause' : 'Play'" @click="playing = !playing"><Icon :name="playing ? 'pause' : 'play'" /></button>
-          <button class="pill icon ghost" aria-label="Next clip" @click="jump(1)"><Icon name="next" /></button>
+          <button v-for="m in JUMPS" :key="'b' + m" class="jumpbtn" type="button" :aria-label="`Back ${m} minutes`" @click="skip(-m)">
+            <Icon name="rewind" /><span>{{ m }}</span>
+          </button>
+          <button class="pill icon ghost" aria-label="Previous clip" title="Previous clip" @click="jump(-1)"><Icon name="prev" /></button>
+          <SpeedDial :playing="playing" :speed="speed" @toggle="playing = !playing" @speed="(v) => (speed = v)" />
+          <button class="pill icon ghost" aria-label="Next clip" title="Next clip" @click="jump(1)"><Icon name="next" /></button>
+          <button
+            v-for="m in [...JUMPS].reverse()" :key="'f' + m" class="jumpbtn" type="button" :aria-label="`Forward ${m} minutes`"
+            :disabled="playhead + m * 60_000 > now" @click="skip(m)"
+          >
+            <span>{{ m }}</span><Icon name="forward" />
+          </button>
           <span class="right">
             <template v-if="marking">
               <span v-if="range" class="dim tabular">{{ hm(range.from) }} – {{ hm(range.to) }}</span>
@@ -340,7 +480,9 @@ function cancelMark() {
 <style scoped>
 .grid { flex: 1; min-height: 0; display: grid; gap: 4px; padding: var(--gap); }
 .grid.archive { padding-bottom: 0; }
-.tray { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 68px; overflow: hidden; }
+/* Live: the tiles end above the Live / Archive switch, so no tile's controls sit under it. */
+.grid:not(.archive) { padding-bottom: 68px; }
+.tray { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 68px; }
 .tray .bar { display: flex; align-items: center; gap: 12px; }
 /* Time on the left, controls in the middle, export on the right. The two sides are equally wide, so the controls stay centred. */
 .left { flex: 1; min-width: 0; white-space: nowrap; }
@@ -349,6 +491,8 @@ function cancelMark() {
 .time small { margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--sec); }
 .right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 44px; }
 .pill.ghost { background: none; }
+.pill.ghost:disabled { opacity: 0.35; }
+/* How far rewind and fast forward jump: a small drop-down beside them. */
 .pill.ghost:hover { background: var(--surface); }
 .pill.white, .pill.white:hover:not(:disabled) { background: var(--on-bg); color: var(--on-fg); }
 .toast {
@@ -362,7 +506,17 @@ function cancelMark() {
 }
 .menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 12px; border-radius: 9px; text-align: left; }
 .menu button:hover { background: var(--surface-hover); }
-.tray-enter-active, .tray-leave-active { transition: max-height 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s; max-height: 320px; }
+/* Clipped only while it slides; at rest the speed label above the dial must be able to show. */
+.tray-enter-active, .tray-leave-active { transition: max-height 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s; max-height: 320px; overflow: hidden; }
+/* Jump buttons: rewind / fast forward icon with the minutes, quiet until pointed at. */
+.jumpbtn {
+  display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px; border-radius: 18px; color: var(--sec);
+  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background 0.12s, color 0.12s;
+}
+.jumpbtn :deep(svg) { width: 18px; height: 18px; }
+.jumpbtn:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+.jumpbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.jumpbtn:disabled { opacity: 0.3; }
 .tray-enter-from, .tray-leave-to { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; }
 .fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }

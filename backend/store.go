@@ -46,6 +46,8 @@ type state struct {
 	Views     []View         `json:"views"`
 	Settings  AppSettings    `json:"settings"`
 	LocalName string         `json:"localName,omitempty"` // the admin's name for the host camera
+	// The admin's names for the host camera's channels, by channel number.
+	LocalLabels map[string]string `json:"localLabels,omitempty"`
 }
 
 type store struct {

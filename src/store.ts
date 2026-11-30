@@ -1,5 +1,5 @@
 import { computed, reactive } from 'vue'
-import { api, type AppSettings, type Channel, type Device, type Disk, type Rule, type Segment, type View } from './api'
+import { api, type AppSettings, type Channel, type ClockState, type Condition, type Device, type Disk, type Rule, type Segment, type View } from './api'
 
 export const store = reactive({
   ready: false,
@@ -10,9 +10,33 @@ export const store = reactive({
   /** The last action that failed, in plain words. Shown as a toast. */
   failure: '',
   recordings: {} as Record<string, Segment[]>,
+  /** Clock offsets by device id, refreshed every 10 seconds. */
+  clocks: {} as Record<string, ClockState>,
   /** A rule being edited, kept while the user leaves the editor to create a stream profile. */
   ruleDraft: null as { deviceId: string; rule: Rule } | null,
 })
+
+/** Seconds of clock difference that make a camera's recordings sit at the wrong place on the timeline. */
+export const CLOCK_LIMIT = 2
+
+/** One sentence about a camera whose clock is off, or '' when it is fine. */
+export function clockProblem(id: string): string {
+  const c = store.clocks[id]
+  if (!c || c.error || Math.abs(c.offsetSeconds) <= CLOCK_LIMIT) return ''
+  const s = Math.round(Math.abs(c.offsetSeconds))
+  return `Clock is ${s} s ${c.offsetSeconds > 0 ? 'ahead of' : 'behind'} the host camera. Recordings show at the wrong time; set up NTP on the camera`
+}
+
+/** Polls the clock check while the app is open. */
+export function watchClocks() {
+  const poll = () =>
+    api.clocks().then(
+      (c) => (store.clocks = c),
+      () => undefined,
+    )
+  poll()
+  window.setInterval(poll, 10_000)
+}
 
 /** Shows a failed action to the user: one sentence in a toast, gone after a few seconds. */
 let failTimer = 0
@@ -40,9 +64,15 @@ export async function pollDevices() {
   }
 }
 
+/** Reads a channel's recordings. A failed read is not kept, so the next call tries again. */
 export async function loadRecordings(channelId: string, force = false) {
   if (!force && store.recordings[channelId]) return
-  store.recordings[channelId] = await api.recordings(channelId).catch(() => [])
+  try {
+    store.recordings[channelId] = await api.recordings(channelId)
+  } catch {
+    if (!store.recordings[channelId]) store.recordings[channelId] = []
+    setTimeout(() => delete store.recordings[channelId], 0) // shown empty now, read again next time
+  }
 }
 
 export interface Tile {
@@ -55,7 +85,9 @@ export const allTiles = computed<Tile[]>(() =>
 )
 
 /** True for cameras rotated by 90 or 270 degrees. */
-export const isPortrait = (c: Channel) => c.rotation % 180 !== 0
+/** Width / height of a channel's upright picture: the camera's own size, else 16:9 turned by rotation. */
+export const aspectOf = (c: Channel) => c.aspect || (c.rotation % 180 !== 0 ? 9 / 16 : 16 / 9)
+export const isPortrait = (c: Channel) => aspectOf(c) < 1
 
 /** 119100000000 -> "119.1 GB". Decimal units, as cameras and card makers use them. */
 export function bytes(n: number): string {
@@ -74,6 +106,14 @@ export function diskProblem(d: Disk): string {
   const why = { missing: share ? 'not connected' : 'not inserted', unmounted: 'not mounted', unformatted: 'not formatted', locked: 'write-protected', failed: 'failed' }[d.status as 'missing']
   return `${what} ${why}`
 }
+/**
+ * The storages worth showing for a camera. An empty SD card slot is left out when the camera records to
+ * another storage (a network share): that is a normal setup, not a fault. A disconnected share still shows.
+ */
+export function shownDisks(d: Device): Disk[] {
+  const other = d.disks.some(usable)
+  return d.disks.filter((x) => !(other && x.id === 'SD_DISK' && x.status === 'missing'))
+}
 /** A camera problem as the few words that fit in a video pane. */
 export function deviceProblem(d: Device): string {
   if (d.reachable) return ''
@@ -87,14 +127,36 @@ export const actionLabel: Record<Rule['action'], string> = {
   'record-while-active': 'Record while the rule is active',
 }
 
+/** A condition by its id (event topic). A topic the camera does not list any more keeps a readable name. */
+export function conditionOf(d: Device, id: string): Condition {
+  return (
+    d.conditions.find((c) => c.id === id) ?? {
+      id,
+      label: id.split('/').map((p) => p.slice(p.indexOf(':') + 1)).slice(1).join(' · ') || id,
+      group: id.split('/')[0].slice(id.indexOf(':') + 1),
+      stateful: true,
+    }
+  )
+}
+
+/**
+ * The camera a rule records, as the Devices page names it: '' on a one-channel camera, and
+ * "Camera N (not shown)" for a view area that is not a channel here (disabled, for example).
+ */
+export function channelLabel(d: Device, id: string): string {
+  const c = d.channels.find((x) => x.id === id)
+  if (c) return d.channels.length > 1 ? c.name : ''
+  return `Camera ${id.split('/')[1] ?? '?'} (not shown)`
+}
+
 /** A recording rule broken into the columns the Devices page shows. */
 export function ruleParts(d: Device, r: Rule) {
   const p = d.streamProfiles.find((x) => x.name === r.streamProfile)
   return {
-    condition: r.condition,
+    condition: conditionOf(d, r.condition).label,
     action: actionLabel[r.action],
     storage: r.storage,
-    camera: d.channels.length > 1 ? (d.channels.find((c) => c.id === r.channel)?.name ?? r.channel) : '',
+    camera: channelLabel(d, r.channel),
     stream: p ? `${p.name} (${p.codec}, ${p.resolution.split('×')[1]}p, ${p.fps} fps)` : 'Default stream',
     buffers: r.action === 'record' ? `${r.prebuffer} s before, ${r.postbuffer} s after` : r.prebuffer ? `${r.prebuffer} s before` : '',
   }

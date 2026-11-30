@@ -5,10 +5,14 @@ export interface Settings {
   theme: 'dark' | 'light'
   /** fit keeps the picture's aspect ratio inside the pane; fill covers the pane and crops. */
   fit: 'fit' | 'fill'
+  /** Show stream details (resolution, frame rate, codec, bitrate) over every video. */
+  diagnostics: boolean
+  /** Per camera channel: sound on, and the stream profile live view asks for ('' = camera default). */
+  tiles: Record<string, { audio?: boolean; profile?: string }>
 }
 
 const KEY = 'microvms.settings'
-const defaults: Settings = { theme: 'dark', fit: 'fill' }
+const defaults: Settings = { theme: 'dark', fit: 'fill', diagnostics: false, tiles: {} }
 
 function load(): Settings {
   try {

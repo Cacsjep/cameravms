@@ -32,10 +32,12 @@ type Device struct {
 	Error          string          `json:"error,omitempty"`
 	Firmware       string          `json:"firmware"`
 	Disks          []Disk          `json:"disks"`
-	Conditions     []string        `json:"conditions"`
+	Conditions     []Condition     `json:"conditions"`
 	StreamProfiles []StreamProfile `json:"streamProfiles"`
+	Audio          bool            `json:"audio"` // the camera can send sound
 	Rules          []Rule          `json:"rules"`
 	Channels       []Channel       `json:"channels"`
+	PTZ            []int           `json:"ptz"` // channels (1-based) the operator can pan, tilt and zoom
 }
 
 type cached struct {
@@ -53,8 +55,10 @@ type server struct {
 	local    *storedDevice // the host camera, once it has answered
 	localCam *camera
 	cams     map[string]*camera // by device id, kept so the digest challenge is reused
+	clk      clocks
 	cache    map[string]cached
 	recs     map[string]cachedRecs
+	ptz      ptzState
 }
 
 type cachedRecs struct {
@@ -63,7 +67,8 @@ type cachedRecs struct {
 }
 
 func newServer(st *store, dev bool, maxRelays int) *server {
-	return &server{st: st, dev: dev, relays: make(chan struct{}, maxRelays), cams: map[string]*camera{}, cache: map[string]cached{}, recs: map[string]cachedRecs{}}
+	return &server{st: st, dev: dev, relays: make(chan struct{}, maxRelays), cams: map[string]*camera{}, cache: map[string]cached{}, recs: map[string]cachedRecs{},
+		clk: clocks{state: map[string]ClockState{}, wake: make(chan struct{}, 1)}}
 }
 
 // devices lists the host camera first, then the added ones.
@@ -76,6 +81,10 @@ func (s *server) devices() []storedDevice {
 		local := *s.local
 		if state.LocalName != "" {
 			local.Name = state.LocalName
+		}
+		local.Channels = append([]Channel(nil), local.Channels...)
+		for i := range local.Channels {
+			local.Channels[i].Label = state.LocalLabels[strconv.Itoa(local.Channels[i].Index)]
 		}
 		local.Channels = nameChannels(local.ID, local.Name, local.Channels)
 		out = append(out, local)
@@ -112,13 +121,24 @@ func (s *server) invalidate(id string) {
 	s.mu.Unlock()
 }
 
+// nameChannels gives each channel its id and name: the admin's own name if there is one, otherwise the
+// device's name, followed by the camera's name for the view area when the device has several.
 func nameChannels(id, name string, channels []Channel) []Channel {
 	out := make([]Channel, len(channels))
 	for i, c := range channels {
-		c.ID = id + "/" + strconv.Itoa(i+1)
-		c.Name = name
-		if len(channels) > 1 {
-			c.Name = fmt.Sprintf("%s · View %d", name, i+1)
+		if c.Index <= 0 { // stored before channels were view areas
+			c.Index = i + 1
+		}
+		c.ID = id + "/" + strconv.Itoa(c.Index)
+		switch {
+		case strings.TrimSpace(c.Label) != "":
+			c.Name = strings.TrimSpace(c.Label)
+		case len(channels) == 1:
+			c.Name = name
+		case c.CameraName != "":
+			c.Name = name + " · " + c.CameraName
+		default:
+			c.Name = fmt.Sprintf("%s · View %d", name, c.Index)
 		}
 		out[i] = c
 	}
@@ -160,13 +180,16 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 	cam, _, _ := s.cameraFor(d.ID)
 	dev := Device{
 		ID: d.ID, Name: d.Name, Model: d.Model, Address: d.Address, User: d.User, Firmware: d.Firmware, Channels: d.Channels,
-		Local: cam != nil && cam.local, Disks: []Disk{}, Conditions: []string{}, StreamProfiles: []StreamProfile{}, Rules: []Rule{},
+		Local: cam != nil && cam.local, Disks: []Disk{}, Conditions: []Condition{}, StreamProfiles: []StreamProfile{}, Rules: []Rule{}, PTZ: []int{},
 	}
 	if cam == nil {
 		return dev
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	if !cam.local && len(d.Channels) > 0 && d.Channels[0].Index == 0 {
+		s.upgradeChannels(ctx, cam, d) // stored before channels were view areas: read them once
+	}
 	disks, err := cam.disks(ctx)
 	if isProblem(err) {
 		dev.Problem, dev.Error = problemOf(err)
@@ -179,7 +202,18 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 		dev.Disks = disks
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		// One param.cgi call for everything read from parameters: AXIS OS blocks a client that asks the
+		// same path about 5 times in 30 seconds, and it does not count the query as part of the path.
+		defer wg.Done()
+		dev.PTZ = []int{}
+		if p, err := cam.params(ctx, "Properties.Audio.Audio,Properties.PTZ,PTZ.ImageSource,System.PreventDoSAttack"); err == nil {
+			dev.Audio = p["Properties.Audio.Audio"] == "yes"
+			dev.PTZ = ptzSources(p, len(d.Channels))
+			s.ptz.setGuarded(d.ID, !strings.EqualFold(p["System.PreventDoSAttack"], "no"))
+		}
+	}()
 	go func() {
 		defer wg.Done()
 		if profiles, err := cam.streamProfiles(ctx); err == nil {
@@ -195,9 +229,9 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 			log.Printf("%s: conditions: %v", d.Name, err)
 		}
 		for _, c := range conds {
-			dev.Conditions = append(dev.Conditions, c.Label)
+			dev.Conditions = append(dev.Conditions, c.public())
 		}
-		if rules, err := cam.recordingRules(ctx, d.ID, conds); err == nil {
+		if rules, err := cam.recordingRules(ctx, d.ID); err == nil {
 			dev.Rules = rules
 		} else {
 			log.Printf("%s: rules: %v", d.Name, err)
@@ -208,6 +242,26 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 	s.cache[d.ID] = cached{dev: dev, at: time.Now()}
 	s.mu.Unlock()
 	return dev
+}
+
+// upgradeChannels replaces a device's channels stored before channels were view areas (no index) with
+// the camera's view areas, keeping the admin's names. Channel ids stay "<serial>/<n>", so views keep
+// their tiles.
+func (s *server) upgradeChannels(ctx context.Context, cam *camera, d storedDevice) {
+	areas, err := cam.viewAreas(ctx)
+	if err != nil {
+		return
+	}
+	channels := nameChannels(d.ID, d.Name, keepLabels(channelsFrom(areas), d.Channels))
+	_ = s.st.update(func(st *state) error {
+		for i := range st.Devices {
+			if st.Devices[i].ID == d.ID {
+				st.Devices[i].Channels = channels
+			}
+		}
+		return nil
+	})
+	log.Printf("%s: %d channel(s) from the camera's view areas", d.Name, len(channels))
 }
 
 func (s *server) loadAll(ctx context.Context, admin bool) []Device {
@@ -270,6 +324,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/op/export/list", s.exportList)
 	mux.HandleFunc("GET /api/op/export/file", s.exportFile)
 	mux.HandleFunc("GET /ws/op/stream/{id}", s.relay)
+	mux.HandleFunc("GET /api/op/clocks", s.clockStates)
+	mux.HandleFunc("POST /api/op/devices/{id}/ptz", s.ptzCommand)
+	mux.HandleFunc("GET /api/op/devices/{id}/ptz/presets", s.ptzInfo)
 
 	mux.HandleFunc("GET /api/admin/ping", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"admin": true}) })
 	mux.HandleFunc("GET /api/admin/devices", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.loadAll(r.Context(), true)) })
@@ -279,6 +336,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /api/admin/devices/{id}", s.updateDevice)
 	mux.HandleFunc("DELETE /api/admin/devices/{id}", s.removeDevice)
 	mux.HandleFunc("PUT /api/admin/devices/{id}/disks/{disk}/retention", s.setRetention)
+	mux.HandleFunc("GET /api/admin/devices/{id}/conditions", s.freshConditions)
 	mux.HandleFunc("POST /api/admin/devices/{id}/rules", s.saveRule)
 	mux.HandleFunc("DELETE /api/admin/devices/{id}/rules/{rule}", s.deleteRule)
 	mux.HandleFunc("POST /api/admin/devices/{id}/streamprofiles", s.createStreamProfile)
@@ -411,12 +469,13 @@ func (s *server) recordings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
+	off := s.clockOffset(deviceID) // camera times to host times
 	out := []Segment{}
 	for _, rec := range list {
-		if rec.Source != "" && rec.Source != source {
+		if recSource(rec) != source {
 			continue
 		}
-		seg := Segment{Start: rec.Start.UnixMilli(), End: rec.Stop.UnixMilli(), Kind: "event", RecordingID: rec.ID, DiskID: rec.Disk}
+		seg := Segment{Start: rec.Start.Add(-off).UnixMilli(), End: rec.Stop.Add(-off).UnixMilli(), Kind: "event", RecordingID: rec.ID, DiskID: rec.Disk}
 		if rec.Stop.IsZero() {
 			seg.End = now.UnixMilli() // still being written
 		}
@@ -426,6 +485,15 @@ func (s *server) recordings(w http.ResponseWriter, r *http.Request) {
 		out = append(out, seg)
 	}
 	writeJSON(w, 200, out)
+}
+
+// recSource is the channel a recording belongs to: its source (the VAPIX camera number); one without a
+// source belongs to channel 1, not to every channel.
+func recSource(rec recording) string {
+	if rec.Source == "" {
+		return "1"
+	}
+	return rec.Source
 }
 
 var unsafeName = regexp.MustCompile(`[^a-z0-9]+`)
@@ -453,12 +521,13 @@ func (s *server) exportList(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue // an unreachable camera does not stop the others
 		}
+		off := s.clockOffset(deviceID) // the range is in host time; the camera's file in its own
 		for _, rec := range list {
-			start, stop := rec.Start.UnixMilli(), rec.Stop.UnixMilli()
+			start, stop := rec.Start.Add(-off).UnixMilli(), rec.Stop.Add(-off).UnixMilli()
 			if rec.Stop.IsZero() {
 				stop = time.Now().UnixMilli()
 			}
-			if (rec.Source != "" && rec.Source != source) || stop <= from || start >= to {
+			if recSource(rec) != source || stop <= from || start >= to {
 				continue
 			}
 			a, b := max(start, from), min(stop, to)
@@ -468,7 +537,7 @@ func (s *server) exportList(w http.ResponseWriter, r *http.Request) {
 				name = "camera"
 			}
 			file := fmt.Sprintf("%s_%s_%s.mkv", name, stamp(a), stamp(b))
-			v := url.Values{"channel": {channel}, "recordingid": {rec.ID}, "diskid": {rec.Disk}, "from": {strconv.FormatInt(a, 10)}, "to": {strconv.FormatInt(b, 10)}, "name": {file}}
+			v := url.Values{"channel": {channel}, "recordingid": {rec.ID}, "diskid": {rec.Disk}, "from": {strconv.FormatInt(a+off.Milliseconds(), 10)}, "to": {strconv.FormatInt(b+off.Milliseconds(), 10)}, "name": {file}}
 			out = append(out, exportItem{Name: file, URL: "api/op/export/file?" + v.Encode()})
 		}
 	}
@@ -511,16 +580,17 @@ var unsafeFile = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // ---- Devices ----
 
+// discovery searches the host's networks. Devices already registered (the host camera too, which
+// answers its own search) come back with the name they are registered under, so the UI can count them.
 func (s *server) discovery(w http.ResponseWriter, r *http.Request) {
-	known := map[string]bool{}
+	known := map[string]string{}
 	for _, d := range s.devices() {
-		known[d.ID] = true
+		known[d.ID] = d.Name
 	}
 	out := []Found{}
-	for _, f := range discover(r.Context(), s.st.read().Settings.VerifyHTTPS) {
-		if !known[f.Serial] {
-			out = append(out, f)
-		}
+	for _, f := range discover(r.Context()) {
+		f.Added = known[f.Serial]
+		out = append(out, f)
 	}
 	writeJSON(w, 200, out)
 }
@@ -530,6 +600,8 @@ type connection struct {
 	Address  string `json:"address"`
 	User     string `json:"user"`
 	Password string `json:"password"`
+	// The admin's channel names by channel id; "" goes back to the generated name. Absent = unchanged.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type verifyResult struct {
@@ -539,23 +611,24 @@ type verifyResult struct {
 	Channels           int    `json:"channels"`
 	Storage            string `json:"storage"`
 	ClockOffsetSeconds int    `json:"clockOffsetSeconds"`
-	rotations          []int
+	areas              []viewArea
 }
 
 // check logs in to a camera and reads what is needed to add it.
 func (s *server) check(ctx context.Context, c connection) (verifyResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cam := &camera{address: strings.TrimSpace(c.Address), user: c.User, pass: c.Password, verify: s.st.read().Settings.VerifyHTTPS}
+	// strict: the password goes only to a device whose login says it is an Axis one.
+	cam := &camera{address: strings.TrimSpace(c.Address), user: c.User, pass: c.Password, verify: s.st.read().Settings.VerifyHTTPS, strict: true}
 	info, err := cam.info(ctx)
 	if err != nil {
 		return verifyResult{}, err
 	}
-	rotations, err := cam.channels(ctx)
+	areas, err := cam.viewAreas(ctx)
 	if err != nil {
 		return verifyResult{}, err
 	}
-	out := verifyResult{Model: info.Model, Serial: info.Serial, Firmware: info.Firmware, Channels: len(rotations), rotations: rotations, Storage: "None"}
+	out := verifyResult{Model: info.Model, Serial: info.Serial, Firmware: info.Firmware, Channels: len(areas), areas: areas, Storage: "None"}
 	if !info.Clock.IsZero() {
 		out.ClockOffsetSeconds = int(time.Until(info.Clock).Round(time.Second).Seconds())
 	}
@@ -573,56 +646,70 @@ func (s *server) check(ctx context.Context, c connection) (verifyResult, error) 
 	return out, nil
 }
 
-func verifyMessage(err error) string {
-	switch {
-	case errors.Is(err, errAuth):
-		return "Wrong user or password"
-	case errors.Is(err, errCert):
-		return "The camera's certificate is not trusted"
-	case errors.Is(err, errOffline):
-		return "No answer from this address"
-	}
-	return err.Error()
-}
+func verifyMessage(err error) string { return addMessage(err) }
 
+// verify checks one address with the given account. The UI calls it once per camera, six at a time;
+// a camera already registered (by address or serial) is refused here, before Add.
 func (s *server) verify(w http.ResponseWriter, r *http.Request) {
 	var c connection
 	if err := readJSON(r, &c); err != nil {
 		fail(w, 400, err)
 		return
 	}
+	if name := s.addedAs("", strings.TrimSpace(c.Address)); name != "" {
+		fail(w, http.StatusConflict, fmt.Errorf("This camera is already added as %s", name))
+		return
+	}
 	res, err := s.check(r.Context(), c)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, errors.New(verifyMessage(err)))
 		return
 	}
+	if name := s.addedAs(res.Serial, ""); name != "" {
+		fail(w, http.StatusConflict, fmt.Errorf("This camera is already added as %s", name))
+		return
+	}
+	rememberVerified(c, res)
 	writeJSON(w, 200, res)
 }
 
+// addDevice saves a camera. A Verify of the same address and account in the last minutes is used as it
+// is, so the camera is not asked again; otherwise it is checked now.
 func (s *server) addDevice(w http.ResponseWriter, r *http.Request) {
 	var c connection
 	if err := readJSON(r, &c); err != nil {
 		fail(w, 400, err)
 		return
 	}
-	res, err := s.check(r.Context(), c)
-	if err != nil {
-		fail(w, http.StatusUnprocessableEntity, errors.New(verifyMessage(err)))
-		return
-	}
-	for _, d := range s.devices() {
-		if d.ID == res.Serial {
-			fail(w, http.StatusConflict, fmt.Errorf("this camera is already added as %s", d.Name))
+	res, ok := takeVerified(c)
+	if !ok {
+		var err error
+		if res, err = s.check(r.Context(), c); err != nil {
+			fail(w, http.StatusUnprocessableEntity, errors.New(verifyMessage(err)))
 			return
 		}
 	}
-	channels := make([]Channel, len(res.rotations))
-	for i, rot := range res.rotations {
-		channels[i].Rotation = rot
+	if name := s.addedAs(res.Serial, strings.TrimSpace(c.Address)); name != "" {
+		fail(w, http.StatusConflict, fmt.Errorf("This camera is already added as %s", name))
+		return
 	}
+	channels := channelsFrom(res.areas)
 	d := storedDevice{ID: res.Serial, Name: res.Model, Model: res.Model, Address: strings.TrimSpace(c.Address), User: c.User, Secret: c.Password, Firmware: res.Firmware}
 	d.Channels = nameChannels(d.ID, d.Name, channels)
-	if err := s.st.update(func(st *state) error { st.Devices = append(st.Devices, d); return nil }); err != nil {
+	err := s.st.update(func(st *state) error {
+		// Cameras are added six at a time; the same camera typed by hostname and by IP is caught here.
+		for _, o := range st.Devices {
+			if o.ID == d.ID {
+				return fmt.Errorf("%w%s", errDuplicate, o.Name)
+			}
+		}
+		st.Devices = append(st.Devices, d)
+		return nil
+	})
+	if errors.Is(err, errDuplicate) {
+		fail(w, http.StatusConflict, errors.New(err.Error()))
+		return
+	} else if err != nil {
 		fail(w, 500, err)
 		return
 	}
@@ -646,7 +733,22 @@ func (s *server) updateDevice(w http.ResponseWriter, r *http.Request) {
 	isLocal := s.local != nil && s.local.ID == id
 	s.mu.Unlock()
 	if isLocal {
-		if err := s.st.update(func(st *state) error { st.LocalName = c.Name; return nil }); err != nil {
+		if err := s.st.update(func(st *state) error {
+			st.LocalName = c.Name
+			for chID, label := range c.Labels {
+				if _, n, ok := strings.Cut(chID, "/"); ok {
+					if st.LocalLabels == nil {
+						st.LocalLabels = map[string]string{}
+					}
+					if label = strings.TrimSpace(label); label == "" {
+						delete(st.LocalLabels, n)
+					} else {
+						st.LocalLabels[n] = label
+					}
+				}
+			}
+			return nil
+		}); err != nil {
 			fail(w, 500, err)
 		} else {
 			writeJSON(w, 200, map[string]bool{"ok": true})
@@ -663,7 +765,17 @@ func (s *server) updateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	next := old
 	next.Name = c.Name
-	next.Channels = nameChannels(id, c.Name, old.Channels)
+	channels := append([]Channel(nil), old.Channels...)
+	if strings.TrimSpace(c.Address) == old.Address && c.User == old.User && c.Password == old.Secret {
+		// Saving reads the view areas again: one enabled or renamed on the camera since shows up.
+		if cam, _, ok := s.cameraFor(id); ok && cam != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			if areas, err := cam.viewAreas(ctx); err == nil {
+				channels = keepLabels(channelsFrom(areas), old.Channels)
+			}
+			cancel()
+		}
+	}
 	if strings.TrimSpace(c.Address) != old.Address || c.User != old.User || c.Password != old.Secret {
 		res, err := s.check(r.Context(), c)
 		if err != nil {
@@ -675,7 +787,14 @@ func (s *server) updateDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next.Address, next.User, next.Secret, next.Firmware = strings.TrimSpace(c.Address), c.User, c.Password, res.Firmware
+		channels = keepLabels(channelsFrom(res.areas), old.Channels)
 	}
+	for i := range channels {
+		if label, ok := c.Labels[id+"/"+strconv.Itoa(channels[i].Index)]; ok {
+			channels[i].Label = strings.TrimSpace(label)
+		}
+	}
+	next.Channels = nameChannels(id, c.Name, channels)
 	err := s.st.update(func(st *state) error {
 		for i := range st.Devices {
 			if st.Devices[i].ID == id {
@@ -761,6 +880,32 @@ func (s *server) setRetention(w http.ResponseWriter, r *http.Request) {
 		}
 		return errors.New("the camera does not have this storage")
 	})
+}
+
+// freshConditions reads the events the camera offers right now, for the rule editor's trigger dialog:
+// an app started or installed since the device list was read brings its own events.
+func (s *server) freshConditions(w http.ResponseWriter, r *http.Request) {
+	cam, _, ok := s.cameraFor(r.PathValue("id"))
+	if !ok {
+		fail(w, http.StatusNotFound, errors.New("no such device"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	conds, err := cam.conditions(ctx)
+	if err != nil {
+		status := http.StatusUnprocessableEntity
+		if isProblem(err) {
+			status = http.StatusBadGateway
+		}
+		fail(w, status, err)
+		return
+	}
+	out := make([]Condition, len(conds))
+	for i, c := range conds {
+		out[i] = c.public()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) saveRule(w http.ResponseWriter, r *http.Request) {

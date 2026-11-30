@@ -53,11 +53,25 @@ func (c *camera) soap(ctx context.Context, body string) ([]byte, error) {
 	return data, nil
 }
 
-// condition is one thing a rule can react to: an event topic with a boolean state.
+// condition is one thing a rule can react to: an event topic, with a boolean state (motion, a schedule
+// interval, an input) or without one (a pulse, a plate read).
 type condition struct {
 	Label string // what the UI shows
+	Group string // the topic's first part as the UI shows it, e.g. Device
 	Topic string // e.g. tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY
-	Item  string // name of the boolean data item, e.g. active
+	Item  string // name of the boolean data item, e.g. active; "" for a stateless event
+}
+
+// Condition is a condition as the UI sees it. ID is the event topic, which is also what a Rule stores.
+type Condition struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Group    string `json:"group"`
+	Stateful bool   `json:"stateful"`
+}
+
+func (c condition) public() Condition {
+	return Condition{ID: c.Topic, Label: c.Label, Group: c.Group, Stateful: c.Item != ""}
 }
 
 // conditions lists the stateful events of the camera, read from its event declarations.
@@ -89,9 +103,36 @@ func parseEventInstances(data []byte) []condition {
 		msgDepth = -1 // depth of the MessageInstance being read
 		inData   bool
 		appData  bool
+		hasState bool // the MessageInstance being read has a boolean data item
 		out      []condition
 		seen     = map[string]bool{}
 	)
+	// emit adds the topic of the MessageInstance being read; item is its boolean data item or "".
+	emit := func(item string) {
+		var path, nice []string
+		for _, s := range stack[:msgDepth] {
+			name := s.name // parts keep their own prefix: tns1:Device/tnsaxis:IO/Port
+			path = append(path, name)
+			if s.nice != "" {
+				nice = append(nice, s.nice)
+			} else {
+				nice = append(nice, name[strings.Index(name, ":")+1:])
+			}
+		}
+		if len(path) == 0 || !stack[msgDepth-1].topic {
+			return
+		}
+		topic := strings.Join(path, "/")
+		if seen[topic] {
+			return
+		}
+		seen[topic] = true
+		label := strings.Join(nice[1:], " · ")
+		if label == "" {
+			label = nice[0]
+		}
+		out = append(out, condition{Label: label, Group: nice[0], Topic: topic, Item: item})
+	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	for {
 		tok, err := dec.Token()
@@ -115,27 +156,12 @@ func parseEventInstances(data []byte) []condition {
 			n.nice, n.topic = attr["NiceName"], attr["topic"] == "true"
 			switch {
 			case msgDepth < 0 && t.Name.Local == "MessageInstance":
-				msgDepth, appData = len(stack), attr["isApplicationData"] == "true"
+				msgDepth, appData, hasState = len(stack), attr["isApplicationData"] == "true", false
 			case msgDepth >= 0 && t.Name.Local == "DataInstance":
 				inData = true
 			case msgDepth >= 0 && inData && t.Name.Local == "SimpleItemInstance" && strings.HasSuffix(attr["Type"], "boolean") && !appData:
-				var path, nice []string
-				for _, s := range stack[:msgDepth] {
-					name := s.name // parts keep their own prefix: tns1:Device/tnsaxis:IO/Port
-					path = append(path, name)
-					if s.nice != "" {
-						nice = append(nice, s.nice)
-					} else {
-						nice = append(nice, name[strings.Index(name, ":")+1:])
-					}
-				}
-				if len(path) > 0 && stack[msgDepth-1].topic {
-					topic := strings.Join(path, "/")
-					if !seen[topic] {
-						seen[topic] = true
-						out = append(out, condition{Label: strings.Join(nice, " · "), Topic: topic, Item: attr["Name"]})
-					}
-				}
+				hasState = true
+				emit(attr["Name"])
 			}
 			stack = append(stack, n)
 		case xml.EndElement:
@@ -151,18 +177,27 @@ func parseEventInstances(data []byte) []condition {
 				inData = false
 			}
 			if len(stack) == msgDepth {
+				if !hasState && !appData {
+					emit("") // an event without a state: it can start a recording, not hold one
+				}
 				msgDepth = -1
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Group != out[j].Group {
+			return out[i].Group < out[j].Group
+		}
+		return out[i].Label < out[j].Label
+	})
 	// Two topics can share their nice names; the topic's last part tells them apart.
 	count := map[string]int{}
+	key := func(c condition) string { return c.Group + "/" + c.Label }
 	for _, c := range out {
-		count[c.Label]++
+		count[key(c)]++
 	}
 	for i, c := range out {
-		if count[c.Label] > 1 {
+		if count[key(c)] > 1 {
 			out[i].Label = c.Label + " (" + c.Topic[strings.LastIndex(c.Topic, "/")+1:] + ")"
 		}
 	}
@@ -174,8 +209,10 @@ type actionRule struct {
 	Name       string `xml:"Name"`
 	Enabled    bool   `xml:"Enabled"`
 	StartTopic string `xml:"StartEvent>TopicExpression"`
+	StartLimit string `xml:"StartEvent>MessageContent"`
 	Conditions []struct {
 		Topic string `xml:"TopicExpression"`
+		Limit string `xml:"MessageContent"`
 	} `xml:"Conditions>Condition"`
 	Action string `xml:"PrimaryAction"`
 }
@@ -226,15 +263,20 @@ func (c *camera) actionRules(ctx context.Context) ([]actionRule, map[string]acti
 	return rules.Rules, byID, nil
 }
 
-// recordingRules returns the camera's rules whose action records video.
-func (c *camera) recordingRules(ctx context.Context, deviceID string, conds []condition) ([]Rule, error) {
+// trigger returns the rule's event topic and its message filter, from the start event or the first condition.
+func (r actionRule) trigger() (topic, filter string) {
+	topic, filter = strings.TrimSpace(r.StartTopic), strings.TrimSpace(r.StartLimit)
+	if topic == "" && len(r.Conditions) > 0 {
+		topic, filter = strings.TrimSpace(r.Conditions[0].Topic), strings.TrimSpace(r.Conditions[0].Limit)
+	}
+	return topic, filter
+}
+
+// recordingRules returns the camera's rules whose action records video. A rule's Condition is its topic.
+func (c *camera) recordingRules(ctx context.Context, deviceID string) ([]Rule, error) {
 	rules, configs, err := c.actionRules(ctx)
 	if err != nil {
 		return nil, err
-	}
-	label := map[string]string{}
-	for _, cond := range conds {
-		label[cond.Topic] = cond.Label
 	}
 	out := []Rule{}
 	for _, r := range rules {
@@ -243,17 +285,10 @@ func (c *camera) recordingRules(ctx context.Context, deviceID string, conds []co
 			continue
 		}
 		rule := Rule{ID: r.ID, Name: r.Name, Enabled: r.Enabled, Action: "record", Storage: diskName(cfg.param("storage_id"))}
-		topic := strings.TrimSpace(r.StartTopic)
 		if strings.Contains(cfg.Template, "unlimited") {
 			rule.Action = "record-while-active"
 		}
-		if topic == "" && len(r.Conditions) > 0 {
-			topic = strings.TrimSpace(r.Conditions[0].Topic)
-		}
-		rule.Condition = topic
-		if l, ok := label[topic]; ok {
-			rule.Condition = l
-		}
+		rule.Condition, _ = r.trigger()
 		opts, _ := url.ParseQuery(cfg.param("stream_options"))
 		rule.StreamProfile = opts.Get("streamprofile")
 		camera := opts.Get("camera")
@@ -288,6 +323,24 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	if cond == nil {
 		return fmt.Errorf("the camera no longer offers the condition %q", rule.Condition)
 	}
+	if rule.Action == "record-while-active" && cond.Item == "" {
+		return fmt.Errorf("%q has no state to hold a recording: pick \"Record video\" or another trigger", cond.Label)
+	}
+	// A rule made in the camera's interface can limit its trigger, e.g. to one schedule or one input port.
+	// That filter is kept while the trigger stays the same; a new trigger gets the plain "is active" one.
+	filter := ""
+	if cond.Item != "" {
+		filter = `boolean(//SimpleItem[@Name="` + cond.Item + `" and @Value="1"])`
+	}
+	if rule.ID != "" {
+		if rules, _, err := c.actionRules(ctx); err == nil {
+			for _, r := range rules {
+				if topic, f := r.trigger(); r.ID == rule.ID && topic == cond.Topic && f != "" {
+					filter = f
+				}
+			}
+		}
+	}
 	camera := "1"
 	if _, n, ok := strings.Cut(rule.Channel, "/"); ok {
 		camera = n
@@ -321,9 +374,10 @@ func (c *camera) saveRule(ctx context.Context, rule Rule, storageID string) erro
 	if err := xml.Unmarshal(data, &added); err != nil || added.ID == "" {
 		return errors.New("the camera did not return the new action's id")
 	}
-	event := `<wsnt:TopicExpression Dialect="http://docs.oasis-open.org/wsn/t-1/TopicExpression/Concrete">` + esc(cond.Topic) + `</wsnt:TopicExpression>` +
-		`<wsnt:MessageContent Dialect="http://www.onvif.org/ver10/tev/messageContentFilter/ItemFilter">` +
-		esc(`boolean(//SimpleItem[@Name="`+cond.Item+`" and @Value="1"])`) + `</wsnt:MessageContent>`
+	event := `<wsnt:TopicExpression Dialect="http://docs.oasis-open.org/wsn/t-1/TopicExpression/Concrete">` + esc(cond.Topic) + `</wsnt:TopicExpression>`
+	if filter != "" {
+		event += `<wsnt:MessageContent Dialect="http://www.onvif.org/ver10/tev/messageContentFilter/ItemFilter">` + esc(filter) + `</wsnt:MessageContent>`
+	}
 	when := `<aa:Conditions><aa:Condition>` + event + `</aa:Condition></aa:Conditions>`
 	if template == templateFixed {
 		when = `<aa:StartEvent>` + event + `</aa:StartEvent>`

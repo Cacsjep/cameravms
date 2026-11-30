@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { api } from '../api'
 import { go } from '../router'
-import { diskProblem, refresh, ruleLine, store, usable, fail } from '../store'
+import { clockProblem, diskProblem, refresh, ruleLine, shownDisks, store, usable, fail } from '../store'
 import { address, maxLength, required, useValidation, wholeNumber } from '../validate'
 import Field from '../components/Field.vue'
 import Icon from '../components/Icon.vue'
@@ -12,6 +12,9 @@ const props = defineProps<{ deviceId: string }>()
 
 const device = computed(() => store.devices.find((d) => d.id === props.deviceId))
 const form = reactive({ name: device.value?.name ?? '', address: device.value?.address ?? '', user: device.value?.user ?? '', password: '' })
+// Channel names, for a camera with several: empty uses "<device> · <camera's name for it>".
+const labels = reactive<Record<string, string>>(Object.fromEntries((device.value?.channels ?? []).map((c) => [c.id, c.label ?? ''])))
+const generated = (c: { id: string; cameraName?: string }) => `${form.name.trim() || device.value?.name} · ${c.cameraName || 'View ' + c.id.split('/')[1]}`
 const busy = ref(false)
 const armed = ref(false)
 const local = computed(() => !!device.value?.local)
@@ -44,7 +47,7 @@ async function save() {
   if (!v.valid.value) return v.touchAll()
   busy.value = true
   try {
-    await api.updateDevice(props.deviceId, { ...form, name: form.name.trim(), address: form.address.trim(), user: form.user.trim() })
+    await api.updateDevice(props.deviceId, { ...form, name: form.name.trim(), address: form.address.trim(), user: form.user.trim(), labels: { ...labels } })
     for (const d of disks) {
       const days = d.limit ? d.days : 0
       if (device.value?.disks.find((x) => x.id === d.id)?.retentionDays !== days) await api.setRetention(props.deviceId, d.id, days)
@@ -93,8 +96,19 @@ async function remove() {
             <span class="cut end"><span class="go"><Icon name="open" /></span></span>
           </a>
         </div>
+        <template v-if="device.channels.length > 1">
+          <h2 class="cap">Channels</h2>
+          <div class="group">
+            <label v-for="c in device.channels" :key="c.id" class="row" :title="`Camera ${c.id.split('/')[1]}${c.source !== undefined ? ', sensor ' + (c.source + 1) : ''}`">
+              <span class="grow">{{ c.cameraName || 'View ' + c.id.split('/')[1] }}</span>
+              <span class="pocket fill"><input v-model="labels[c.id]" :placeholder="generated(c)" maxlength="64" autocomplete="off" spellcheck="false" :aria-label="`Name of ${c.cameraName || 'view ' + c.id.split('/')[1]}`" /></span>
+            </label>
+          </div>
+        </template>
         <p v-if="!device.reachable" class="fault"><Icon name="warn" />{{ device.error || 'The camera cannot be reached' }}</p>
+        <p v-else-if="clockProblem(device.id)" class="fault"><Icon name="clock" />{{ clockProblem(device.id) }}</p>
         <template v-for="(d, i) in device.reachable ? device.disks : []" :key="d.id">
+          <template v-if="shownDisks(device).includes(d)">
           <h2 class="cap">{{ d.name }}</h2>
           <p v-if="!usable(d)" class="fault"><Icon name="warn" />{{ diskProblem(d) }}. {{ diskAdvice[d.status] }}</p>
           <div v-else class="group">
@@ -109,6 +123,7 @@ async function remove() {
             </div>
             <Field v-if="disks[i].limit" v-model="disks[i].days" label="Days" icon="time" type="number" :error="diskError(i)" />
           </div>
+          </template>
         </template>
         <p v-if="device.reachable && !device.disks.length" class="fault"><Icon name="warn" />This camera has no storage. Add an SD card or a network share in the camera's own interface</p>
         <template v-if="device.reachable">

@@ -332,3 +332,35 @@ button.row:hover:not(:disabled) .cut.end > .go:not(.picked) { background: var(--
 a.row { background: var(--strip); color: var(--text); text-decoration: none; transition: background 0.15s; }
 a.row:hover { background: var(--strip-hover); }
 a.row:hover .cut.end > .go { background: var(--group-hover); }
+
+/* Trigger picker: a dialog with a search field over the camera's events, grouped by their source. */
+.sel.placeholder > span { color: var(--sec); }
+.sel.trg > svg { transform: none !important; }
+.trg-back { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.5); }
+.trg-sheet {
+  width: min(520px, 100%); max-height: min(640px, calc(100vh - 32px)); box-sizing: border-box; padding: 12px; border-radius: 20px;
+  display: flex; flex-direction: column; gap: 10px; background: var(--surface); color: var(--text); font-size: 14px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--sep);
+}
+.trg-head { display: flex; align-items: center; gap: 10px; }
+.trg-head .round { background: none; }
+.trg-head .round:hover { background: var(--surface-hover); }
+.trg-title { flex: 1; font-weight: 600; }
+.trg-count { color: var(--sec); font-size: 12px; font-variant-numeric: tabular-nums; }
+.trg-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 12px; background: var(--field); color: var(--sec); }
+.trg-search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.trg-search input { flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: none; color: var(--text); font: inherit; }
+.trg-list { overflow-y: auto; min-height: 120px; margin: 0 -4px; padding: 0 4px; }
+.trg-group { position: sticky; top: 0; z-index: 1; padding: 10px 12px 4px; background: var(--surface); color: var(--sec); font-size: 12px; }
+.trg-list .opt { cursor: pointer; }
+.trg-tags { display: flex; align-items: center; gap: 8px; flex: none; }
+.trg-tag { padding: 2px 8px; border-radius: 999px; background: var(--surface-hover); color: var(--sec); font-size: 11px; white-space: nowrap; }
+.trg-empty { margin: 0; padding: 24px 12px; text-align: center; color: var(--sec); }
+.trg-count { display: inline-flex; align-items: center; gap: 6px; }
+.trg-spin { animation: spin 0.9s linear infinite; }
+.trg-error { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--label); font-size: 13px; }
+.trg-error svg { flex: none; color: var(--orange); }
+/* Clock drift on a Devices row: an orange clock before the name, with the sentence as its tooltip. */
+.clock-warn { display: inline-flex; vertical-align: -3px; margin-right: 6px; color: var(--orange); }
+.clock-warn svg { width: 16px; height: 16px; }
+@keyframes spin { to { transform: rotate(360deg); } }

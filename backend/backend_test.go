@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 // A stand-in camera: digest login, the VAPIX answers the backend reads, and a WebSocket-style upgrade that echoes.
@@ -29,7 +30,31 @@ type fakeCamera struct {
 	t     *testing.T
 	soap  []string
 	rules string
+	// PTZ: ptzModes is Properties.PTZ.DriverModeList ("" = no PTZ); ptz collects the ptz.cgi queries.
+	ptzModes string
+	ptz      []string
 }
+
+// Answers of an AXIS Q6411-LE (AXIS OS 13.0.88), recorded by OADM.
+const ptzInfo = `Available commands
+:
+{camera=[n]}
+whoami=yes
+center=[x],[y]
+   imagewidth=[n]
+   imageheight=[n]
+move={ home | up | down | left | right | upleft | upright | downleft | downright | stop }
+zoom=[n]
+rzoom=[offset]
+continuouspantiltmove=[x-speed],[y-speed]
+   proportionalspeed={ disabled }
+   timeout=[seconds]
+continuouszoommove=[speed]
+gotoserverpresetname=[name]
+query={ speed | position | presetposall }
+   format={ json }
+`
+const ptzPresets = `{"Camera 1": {"presets": ["presetposno1=Home", "presetposno2=Gate"]}, "Camera 2": {"presets": ["presetposno1=Home"]}}`
 
 func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
@@ -44,10 +69,41 @@ func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/axis-cgi/param.cgi" && r.URL.Query().Get("action") == "update":
 		f.soap = append(f.soap, r.URL.RawQuery)
 		fmt.Fprint(w, "OK")
+	case r.URL.Path == "/axis-cgi/param.cgi" && strings.Contains(r.URL.Query().Get("group"), "Properties.PTZ"):
+		// One call for several groups, as the backend asks: param.cgi takes a comma-separated list.
+		for _, g := range strings.Split(r.URL.Query().Get("group"), ",") {
+			switch {
+			case g == "Properties.PTZ" && f.ptzModes == "":
+				fmt.Fprint(w, "root.Properties.PTZ.PTZ=no\n")
+			case g == "Properties.PTZ":
+				fmt.Fprintf(w, "root.Properties.PTZ.PTZ=yes\nroot.Properties.PTZ.DriverModeList=%s\n", f.ptzModes)
+			case g == "PTZ.ImageSource":
+				fmt.Fprint(w, "root.PTZ.ImageSource.I0.PTZEnabled=true\nroot.PTZ.ImageSource.I1.PTZEnabled=false\n")
+			case g == "Properties.Audio.Audio":
+				fmt.Fprint(w, "root.Properties.Audio.Audio=yes\n")
+			case g == "System.PreventDoSAttack": // off: the stand-in does not limit requests
+				fmt.Fprint(w, "root.System.PreventDoSAttack=no\n")
+			}
+		}
+	case r.URL.Path == "/axis-cgi/com/ptz.cgi":
+		f.ptz = append(f.ptz, r.URL.RawQuery)
+		q := r.URL.Query()
+		switch {
+		case q.Get("info") == "1":
+			fmt.Fprint(w, ptzInfo)
+		case q.Get("query") == "presetposall":
+			fmt.Fprint(w, ptzPresets)
+		case q.Has("gotoserverpresetname") && q.Get("gotoserverpresetname") != "Gate":
+			fmt.Fprint(w, "Error:\ngoto preset: No such preset position found\n")
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	case r.URL.Path == "/axis-cgi/param.cgi" && r.URL.Query().Get("group") == "ImageSource.NbrOfSources":
 		fmt.Fprint(w, "root.ImageSource.NbrOfSources=2\n")
 	case r.URL.Path == "/axis-cgi/param.cgi":
 		fmt.Fprint(w, "root.Image.I0.Appearance.Rotation=0\nroot.Image.I1.Appearance.Rotation=90\n")
+	case r.URL.Path == "/axis-cgi/time.cgi": // the camera's clock runs 7 seconds ahead
+		fmt.Fprintf(w, `{"apiVersion":"1.0","data":{"dateTime":%q}}`, time.Now().Add(7*time.Second).UTC().Format(time.RFC3339))
 	case r.URL.Path == "/axis-cgi/disks/list.cgi":
 		fmt.Fprint(w, `<?xml version="1.0"?><root><disks numberofdisks="2"><disk diskid="SD_DISK" name="" totalsize="124868608" freesize="62434304" cleanuplevel="99" cleanupmaxage="14" cleanuppolicy="fifo" locked="no" full="no" readonly="no" status="OK" filesystem="ext4" group="S0"/><disk diskid="NetworkShare" name="" totalsize="0" freesize="0" cleanuplevel="90" cleanupmaxage="7" cleanuppolicy="fifo" locked="no" full="no" readonly="no" status="disconnected" filesystem="cifs" group="S1"/></disks></root>`)
 	case r.URL.Path == "/axis-cgi/record/list.cgi":
@@ -61,7 +117,7 @@ func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(s, "GetEventInstances"):
 			fmt.Fprint(w, eventInstances)
 		case strings.Contains(s, "GetActionRules"):
-			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><SOAP-ENV:Body><aa:GetActionRulesResponse><aa:ActionRules><aa:ActionRule><aa:RuleID>3</aa:RuleID><aa:Name>Motion</aa:Name><aa:Enabled>true</aa:Enabled><aa:StartEvent><wsnt:TopicExpression Dialect="x">tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY</wsnt:TopicExpression><wsnt:MessageContent Dialect="y">boolean(//SimpleItem[@Name="active" and @Value="1"])</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>7</aa:PrimaryAction></aa:ActionRule><aa:ActionRule><aa:RuleID>4</aa:RuleID><aa:Name>Mail</aa:Name><aa:Enabled>true</aa:Enabled><aa:PrimaryAction>8</aa:PrimaryAction></aa:ActionRule></aa:ActionRules></aa:GetActionRulesResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
+			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><SOAP-ENV:Body><aa:GetActionRulesResponse><aa:ActionRules><aa:ActionRule><aa:RuleID>3</aa:RuleID><aa:Name>Motion</aa:Name><aa:Enabled>true</aa:Enabled><aa:StartEvent><wsnt:TopicExpression Dialect="x">tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY</wsnt:TopicExpression><wsnt:MessageContent Dialect="y">boolean(//SimpleItem[@Name="active" and @Value="1"]) and boolean(//SimpleItem[@Name="zone" and @Value="2"])</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>7</aa:PrimaryAction></aa:ActionRule><aa:ActionRule><aa:RuleID>4</aa:RuleID><aa:Name>Mail</aa:Name><aa:Enabled>true</aa:Enabled><aa:PrimaryAction>8</aa:PrimaryAction></aa:ActionRule></aa:ActionRules></aa:GetActionRulesResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
 		case strings.Contains(s, "GetActionConfigurations"):
 			fmt.Fprint(w, `<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1"><SOAP-ENV:Body><aa:GetActionConfigurationsResponse><aa:ActionConfigurations><aa:ActionConfiguration><aa:ConfigurationID>7</aa:ConfigurationID><aa:Name>Motion</aa:Name><aa:TemplateToken>com.axis.action.fixed.recording.storage</aa:TemplateToken><aa:Parameters><aa:Parameter Name="stream_options" Value="camera=2&amp;streamprofile=Recording"/><aa:Parameter Name="storage_id" Value="SD_DISK"/><aa:Parameter Name="pre_duration" Value="5000"/><aa:Parameter Name="post_duration" Value="10000"/></aa:Parameters></aa:ActionConfiguration><aa:ActionConfiguration><aa:ConfigurationID>8</aa:ConfigurationID><aa:TemplateToken>com.axis.action.fixed.notification.smtp</aa:TemplateToken></aa:ActionConfiguration></aa:ActionConfigurations></aa:GetActionConfigurationsResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>`)
 		case strings.Contains(s, "AddActionConfiguration"):
@@ -140,13 +196,18 @@ func TestAddListAndRules(t *testing.T) {
 	if len(d.Disks) != 1 || d.Disks[0].Status != "ok" || d.Disks[0].RetentionDays != 14 || d.Disks[0].Name != "SD card" {
 		t.Fatalf("disks: %+v", d.Disks)
 	}
-	if got := strings.Join(d.Conditions, "|"); got != "CameraApplicationPlatform · Video Motion Detection · VMD 4: Any Profile|Device · I/O · Digital input port" {
-		t.Fatalf("conditions: %s", got)
+	wantConds := []Condition{
+		{ID: "tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY", Label: "Video Motion Detection · VMD 4: Any Profile", Group: "CameraApplicationPlatform", Stateful: true},
+		{ID: "tns1:Device/tnsaxis:IO/Port", Label: "I/O · Digital input port", Group: "Device", Stateful: true},
+		{ID: "tns1:RuleEngine/tnsaxis:Counter", Label: "Counter", Group: "RuleEngine", Stateful: false}, // no state: can start a recording only
+	}
+	if fmt.Sprint(d.Conditions) != fmt.Sprint(wantConds) {
+		t.Fatalf("conditions:\n got %+v\nwant %+v", d.Conditions, wantConds)
 	}
 	if len(d.Rules) != 1 {
 		t.Fatalf("rules: %+v", d.Rules)
 	}
-	want := Rule{ID: "3", Name: "Motion", Enabled: true, Condition: "CameraApplicationPlatform · Video Motion Detection · VMD 4: Any Profile", Action: "record", Storage: "SD card", Channel: "B8A44F000001/2", StreamProfile: "Recording", Prebuffer: 5, Postbuffer: 10}
+	want := Rule{ID: "3", Name: "Motion", Enabled: true, Condition: "tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY", Action: "record", Storage: "SD card", Channel: "B8A44F000001/2", StreamProfile: "Recording", Prebuffer: 5, Postbuffer: 10}
 	if d.Rules[0] != want {
 		t.Fatalf("rule:\n got %+v\nwant %+v", d.Rules[0], want)
 	}
@@ -174,7 +235,7 @@ func TestAddListAndRules(t *testing.T) {
 
 	// A new "record while active" rule on the digital input.
 	fake.soap = nil
-	rule := `{"id":"","name":"Door <open>","enabled":true,"condition":"Device · I/O · Digital input port","action":"record-while-active","storage":"SD card","channel":"B8A44F000001/1","streamProfile":"","prebuffer":3,"postbuffer":8}`
+	rule := `{"id":"","name":"Door <open>","enabled":true,"condition":"tns1:Device/tnsaxis:IO/Port","action":"record-while-active","storage":"SD card","channel":"B8A44F000001/1","streamProfile":"","prebuffer":3,"postbuffer":8}`
 	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", rule); code != 200 {
 		t.Fatalf("save rule: %d %s", code, body)
 	}
@@ -186,6 +247,31 @@ func TestAddListAndRules(t *testing.T) {
 		if !strings.Contains(all, part) {
 			t.Errorf("rule request lacks %q\n%s", part, all)
 		}
+	}
+
+	// A trigger without a state cannot hold a recording.
+	stateless := `{"id":"","name":"Count","enabled":true,"condition":"tns1:RuleEngine/tnsaxis:Counter","action":"record-while-active","storage":"SD card","channel":"B8A44F000001/1","streamProfile":"","prebuffer":3,"postbuffer":0}`
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", stateless); code != 422 || !strings.Contains(body, "no state") {
+		t.Fatalf("stateless while active: %d %s", code, body)
+	}
+	// It can start one; then no "is active" filter is written.
+	fake.soap = nil
+	stateless = strings.Replace(stateless, "record-while-active", "record", 1)
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", stateless); code != 200 {
+		t.Fatalf("stateless record: %d %s", code, body)
+	}
+	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, "<aa:StartEvent>") || strings.Contains(all, "MessageContent") {
+		t.Errorf("stateless rule request:\n%s", all)
+	}
+
+	// Saving an existing rule with the same trigger keeps the rule's own filter.
+	fake.soap = nil
+	motion := `{"id":"3","name":"Motion","enabled":true,"condition":"tnsaxis:CameraApplicationPlatform/VMD/Camera1ProfileANY","action":"record","storage":"SD card","channel":"B8A44F000001/2","streamProfile":"","prebuffer":5,"postbuffer":10}`
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices/B8A44F000001/rules", motion); code != 200 {
+		t.Fatalf("resave rule: %d %s", code, body)
+	}
+	if all := strings.Join(fake.soap, "\n"); !strings.Contains(all, "@Name=&#34;zone&#34; and @Value=&#34;2&#34;") {
+		t.Errorf("resaved rule lost its filter:\n%s", all)
 	}
 
 	// Retention and a cross-site request.
@@ -299,5 +385,184 @@ func TestParseCredentials(t *testing.T) {
 	}
 	if _, _, err := parseCredentials("nonsense"); err == nil {
 		t.Error("accepted an answer without a colon")
+	}
+}
+
+// The clock check measures a camera that runs ahead, and its recordings are moved onto host time.
+func TestClockDrift(t *testing.T) {
+	s, _, addr := setup(t)
+	h := s.handler()
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	_, before := request(t, h, "GET", "/local/cameravms/api/op/recordings?channel=B8A44F000001/1", "")
+	s.checkClocks(context.Background())
+	code, body := request(t, h, "GET", "/local/cameravms/api/op/clocks", "")
+	var clocks map[string]ClockState
+	if err := json.Unmarshal([]byte(body), &clocks); err != nil || code != 200 {
+		t.Fatalf("clocks: %d %s", code, body)
+	}
+	if c := clocks["B8A44F000001"]; c.Error != "" || c.OffsetSeconds < 6 || c.OffsetSeconds > 8.5 {
+		t.Fatalf("offset: %+v", c)
+	}
+	_, after := request(t, h, "GET", "/local/cameravms/api/op/recordings?channel=B8A44F000001/1", "")
+	var a, b []Segment
+	_ = json.Unmarshal([]byte(before), &a)
+	_ = json.Unmarshal([]byte(after), &b)
+	if len(a) == 0 || len(a) != len(b) {
+		t.Fatalf("recordings: %s / %s", before, after)
+	}
+	if d := a[0].Start - b[0].Start; d < 6000 || d > 8500 {
+		t.Fatalf("recording start moved by %d ms, want about 7000", d)
+	}
+}
+
+func TestPTZ(t *testing.T) {
+	s, fake, addr := setup(t)
+	h := s.handler()
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	devicePTZ := func() string {
+		s.invalidate("B8A44F000001")
+		_, body := request(t, h, "GET", "/local/cameravms/api/op/devices", "")
+		var devices []Device
+		if err := json.Unmarshal([]byte(body), &devices); err != nil || len(devices) != 1 {
+			t.Fatalf("devices: %s", body)
+		}
+		return fmt.Sprint(devices[0].PTZ)
+	}
+	// Without PTZ, and a multisensor that only forwards to a paired PTZ camera: none. Never a null.
+	if got := devicePTZ(); got != "[]" {
+		t.Fatalf("no PTZ: %s", got)
+	}
+	fake.ptzModes = "disabled,remote"
+	if got := devicePTZ(); got != "[]" {
+		t.Fatalf("remote PTZ only: %s", got)
+	}
+	// A PTZ camera whose second source has PTZ turned off.
+	fake.ptzModes = "none"
+	if got := devicePTZ(); got != "[1]" {
+		t.Fatalf("PTZ channels: %s", got)
+	}
+	if len(fake.ptz) != 0 {
+		t.Fatalf("detection sent PTZ commands: %v", fake.ptz)
+	}
+
+	// What channel 1 offers; asked again, it comes from the cache.
+	for range 2 {
+		code, body := request(t, h, "GET", "/local/cameravms/api/op/devices/B8A44F000001/ptz/presets?channel=1", "")
+		if code != 200 || body != `{"move":true,"zoom":true,"home":true,"presets":["Home","Gate"]}`+"\n" {
+			t.Fatalf("info: %d %s", code, body)
+		}
+	}
+	if fmt.Sprint(fake.ptz) != "[info=1&camera=1 query=presetposall&format=json]" {
+		t.Fatalf("info requests: %v", fake.ptz)
+	}
+
+	post := func(body string) (int, string) {
+		return request(t, h, "POST", "/local/cameravms/api/op/devices/B8A44F000001/ptz", body)
+	}
+	sent := func(want ...string) {
+		t.Helper()
+		if fmt.Sprint(fake.ptz) != fmt.Sprint(want) {
+			t.Fatalf("sent %v, want %v", fake.ptz, want)
+		}
+		fake.ptz = nil
+	}
+	fake.ptz = nil
+
+	// A held button: one move with a safety timeout, one stop. A second stop has nothing to stop.
+	if code, body := post(`{"channel":1,"action":"move","pan":40,"tilt":-150}`); code != 200 {
+		t.Fatalf("move: %d %s", code, body)
+	}
+	if code, body := post(`{"channel":1,"action":"stop"}`); code != 200 {
+		t.Fatalf("stop: %d %s", code, body)
+	}
+	post(`{"channel":1,"action":"stop"}`)
+	sent("camera=1&continuouspantiltmove=40,-100&timeout=15", "camera=1&continuouspantiltmove=0,0")
+
+	post(`{"channel":1,"action":"zoom","zoom":-1000}`)
+	post(`{"channel":1,"action":"home"}`)
+	if code, body := post(`{"channel":1,"action":"preset","preset":"Gate"}`); code != 200 {
+		t.Fatalf("preset: %d %s", code, body)
+	}
+	sent("camera=1&rzoom=-1000", "camera=1&move=home", "camera=1&gotoserverpresetname=Gate")
+
+	// The camera's refusal reaches the operator; a name is escaped, never passed as arguments.
+	if code, body := post(`{"channel":1,"action":"preset","preset":"Gate & Door"}`); code != 422 || !strings.Contains(body, "No such preset position found") {
+		t.Fatalf("unknown preset: %d %s", code, body)
+	}
+	sent("camera=1&gotoserverpresetname=Gate%20%26%20Door")
+
+	// Only the fixed actions, only the camera's channels.
+	for _, bad := range []string{`{"channel":3,"action":"home"}`, `{"channel":0,"action":"home"}`, `{"channel":1,"action":"query=position"}`, `{"channel":1,"action":"preset","preset":"a\nb"}`, `{"channel":1,"action":"zoom","zoom":0}`} {
+		if code, _ := post(bad); code != 400 {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+	if code, _ := request(t, h, "POST", "/local/cameravms/api/op/devices/nope/ptz", `{"channel":1,"action":"home"}`); code != 404 {
+		t.Errorf("unknown device: %d", code)
+	}
+	sent()
+
+	// A camera with System.PreventDoSAttack on blocks more than about five equal requests in 30 seconds:
+	// four moves with their stops fit (the stop is the same request each time), the fifth move is
+	// refused before it reaches the camera.
+	s.ptz.setGuarded("B8A44F000001", true)
+	fake.ptz = nil
+	for i := range 4 {
+		if code, body := post(`{"channel":1,"action":"move","pan":0,"tilt":50}`); code != 200 {
+			t.Fatalf("move %d: %d %s", i, code, body)
+		}
+		if code, body := post(`{"channel":1,"action":"stop"}`); code != 200 {
+			t.Fatalf("stop %d: %d %s", i, code, body)
+		}
+	}
+	if code, body := post(`{"channel":1,"action":"move","pan":0,"tilt":50}`); code != 429 {
+		t.Fatalf("move over the limit: %d %s", code, body)
+	}
+	if n := len(fake.ptz); n != 8 {
+		t.Fatalf("sent %d requests, want 8: %v", n, fake.ptz)
+	}
+	// Without the protection nothing is counted.
+	s.ptz.setGuarded("B8A44F000001", false)
+	if code, body := post(`{"channel":1,"action":"move","pan":-50,"tilt":0}`); code != 200 {
+		t.Fatalf("unprotected move: %d %s", code, body)
+	}
+	post(`{"channel":1,"action":"stop"}`)
+}
+
+// An admin can name a channel; an empty name goes back to "<device> · <camera's name>".
+func TestChannelLabels(t *testing.T) {
+	s, _, addr := setup(t)
+	h := s.handler()
+	if code, body := request(t, h, "POST", "/local/cameravms/api/admin/devices", fmt.Sprintf(`{"address":%q,"user":"mvms","password":"secret"}`, addr)); code != 200 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	names := func() []string {
+		var out []string
+		for _, c := range s.devices()[0].Channels {
+			out = append(out, c.ID+"="+c.Name)
+		}
+		return out
+	}
+	put := func(labels string) {
+		body := fmt.Sprintf(`{"name":"Yard","address":%q,"user":"mvms","password":"","labels":%s}`, addr, labels)
+		if code, resp := request(t, h, "PUT", "/local/cameravms/api/admin/devices/B8A44F000001", body); code != 200 {
+			t.Fatalf("update: %d %s", code, resp)
+		}
+	}
+	put(`{"B8A44F000001/2":"  Gate  "}`)
+	if got := strings.Join(names(), "|"); got != "B8A44F000001/1=Yard · View 1|B8A44F000001/2=Gate" {
+		t.Fatalf("after naming: %s", got)
+	}
+	put(`{}`) // labels not sent are kept
+	if got := strings.Join(names(), "|"); got != "B8A44F000001/1=Yard · View 1|B8A44F000001/2=Gate" {
+		t.Fatalf("kept: %s", got)
+	}
+	put(`{"B8A44F000001/2":""}`)
+	if got := strings.Join(names(), "|"); got != "B8A44F000001/1=Yard · View 1|B8A44F000001/2=Yard · View 2" {
+		t.Fatalf("cleared: %s", got)
 	}
 }

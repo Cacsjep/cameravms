@@ -21,10 +21,41 @@ func basic(user, pass string) string {
 
 // ---- Types shared with the frontend (src/api/types.ts) ----
 
+// Channel is one enabled view area of a camera (see viewareas.go).
 type Channel struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Rotation int    `json:"rotation"`
+	ID         string  `json:"id"` // <serial>/<index>
+	Name       string  `json:"name"`
+	Rotation   int     `json:"rotation"`
+	Index      int     `json:"index"`                // VAPIX camera number: RTSP camera=, rules' camera=, recordings' source
+	CameraName string  `json:"cameraName,omitempty"` // the camera's own name for it, e.g. "Camera 2", "Quad view"
+	Source     int     `json:"source"`               // image sensor, 0-based
+	Aspect     float64 `json:"aspect,omitempty"`     // width / height of the upright picture
+	Label      string  `json:"label,omitempty"`      // the admin's own name; replaces the generated one
+}
+
+// channelsFrom turns a camera's view areas into channels (named later by nameChannels).
+func channelsFrom(areas []viewArea) []Channel {
+	out := make([]Channel, len(areas))
+	for i, a := range areas {
+		out[i] = Channel{Index: a.Index, CameraName: a.Name, Source: a.Source, Rotation: a.Rotation, Aspect: a.Aspect}
+	}
+	return out
+}
+
+// keepLabels carries the admin's channel names over to a fresh list, by channel number.
+func keepLabels(fresh, old []Channel) []Channel {
+	byIndex := map[int]string{}
+	for i, c := range old {
+		n := c.Index
+		if n == 0 {
+			n = i + 1
+		}
+		byIndex[n] = c.Label
+	}
+	for i := range fresh {
+		fresh[i].Label = byIndex[fresh[i].Index]
+	}
+	return fresh
 }
 
 type Disk struct {
@@ -119,27 +150,6 @@ func (c *camera) params(ctx context.Context, group string) (map[string]string, e
 		}
 	}
 	return out, nil
-}
-
-// channels reads how many video sources the camera has and how each is rotated.
-func (c *camera) channels(ctx context.Context) ([]int, error) {
-	n := 1
-	if p, err := c.params(ctx, "ImageSource.NbrOfSources"); err == nil {
-		if v, err := strconv.Atoi(p["ImageSource.NbrOfSources"]); err == nil && v > 0 && v <= 16 {
-			n = v
-		}
-	} else if errors.Is(err, errAuth) || errors.Is(err, errOffline) || errors.Is(err, errCert) {
-		return nil, err
-	}
-	rot := make([]int, n)
-	if p, err := c.params(ctx, "Image"); err == nil {
-		for i := range rot {
-			if v, err := strconv.Atoi(p[fmt.Sprintf("Image.I%d.Appearance.Rotation", i)]); err == nil {
-				rot[i] = ((v % 360) + 360) % 360
-			}
-		}
-	}
-	return rot, nil
 }
 
 // ---- Storage ----
@@ -276,7 +286,8 @@ func exportPath(recordingID, diskID string, from, to time.Time) string {
 		q.Set("starttime", from.UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	if !to.IsZero() {
-		q.Set("stoptime", to.UTC().Format("2006-01-02T15:04:05Z"))
+		// Whole seconds only: round the end up, so the last part of the range is not cut off.
+		q.Set("stoptime", to.Add(time.Second-time.Millisecond).UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	return "/axis-cgi/record/export/exportrecording.cgi?" + q.Encode()
 }

@@ -44,6 +44,16 @@ import Icon from '../components/Icon.vue'
             </span>
           </div>
           <div class="row two">
+            <span class="cut start"><span class="go"><Icon name="info" /></span></span>
+            <span class="grow"><span class="title">Video diagnostics</span><span class="sub">Resolution, frame rate, codec and bitrate over every video</span></span>
+            <span class="pocket">
+              <span class="seg mini" role="group" aria-label="Video diagnostics">
+                <button :class="{ on: settings.diagnostics }" @click="settings.diagnostics = true">On</button>
+                <button :class="{ on: !settings.diagnostics }" @click="settings.diagnostics = false">Off</button>
+              </span>
+            </span>
+          </div>
+          <div class="row two">
             <span class="cut start"><span class="go"><Icon name="lock" /></span></span>
             <span class="grow"><span class="title">Verify HTTPS</span><span class="sub">Only connect to cameras with a trusted certificate</span></span>
             <span class="pocket">

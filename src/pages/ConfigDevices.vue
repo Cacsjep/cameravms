@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { go } from '../router'
 import type { Device } from '../api'
-import { bytes, diskProblem, freePercent, store } from '../store'
+import { bytes, clockProblem, diskProblem, freePercent, shownDisks, store } from '../store'
 import Icon from '../components/Icon.vue'
 import ConfigTabs from '../components/ConfigTabs.vue'
 import AddDevice from './AddDevice.vue'
@@ -15,6 +15,9 @@ const props = defineProps<{ side: { kind: 'add' | 'device' | 'rule' | 'profile';
 
 const admin = store.role === 'admin'
 const close = () => go('config', 'devices')
+// Adding cameras is a dialog over the list; editors slide in beside it.
+const adding = computed(() => admin && props.side?.kind === 'add')
+const panel = computed(() => (props.side && props.side.kind !== 'add' ? props.side : null))
 
 const count = (d: Device) => d.rules.filter((r) => r.enabled).length
 
@@ -24,7 +27,7 @@ function rulesTip(d: Device) {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.side) close()
+  if (e.key === 'Escape' && panel.value) close()
 }
 onMounted(() => window.addEventListener('keydown', onKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -33,7 +36,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <div class="screen">
-    <div class="split" :class="{ open: !!side }">
+    <div class="split" :class="{ open: !!panel }">
       <div class="panel tablepanel">
         <main class="xwide">
           <div class="table" :class="{ op: !admin }">
@@ -44,18 +47,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </div>
             <component
               :is="admin ? 'button' : 'div'" v-for="d in store.devices" :key="d.id" class="trow row-strip"
-              :class="{ dim: !d.reachable, on: side?.deviceId === d.id, plain: !admin }"
+              :class="{ dim: !d.reachable, on: panel?.deviceId === d.id, plain: !admin }"
               @click="admin && go('config', 'device', d.id, 'edit')"
             >
               <span class="cut start"><span class="go"><Icon name="camera" /></span></span>
-              <span class="name" data-cut>{{ d.name }}</span>
+              <span class="name" data-cut>
+                <span v-if="clockProblem(d.id)" class="clock-warn" :title="clockProblem(d.id)" :aria-label="clockProblem(d.id)" role="img"><Icon name="clock" /></span>{{ d.name }}
+              </span>
               <span class="c-addr tabular" data-cut>{{ d.address }}</span>
               <span class="c-model" data-cut>{{ d.model }}</span>
               <span class="c-os tabular" data-cut>{{ d.firmware }}</span>
               <span class="disks">
                 <template v-if="d.reachable">
-                  <span v-for="x in d.disks.filter((x) => diskProblem(x))" :key="x.id" class="fault" data-cut><Icon name="warn" />{{ diskProblem(x) }}</span>
-                  <span v-for="x in d.disks.filter((x) => !diskProblem(x))" :key="x.id" class="disk">
+                  <span v-for="x in shownDisks(d).filter((x) => diskProblem(x))" :key="x.id" class="fault" data-cut><Icon name="warn" />{{ diskProblem(x) }}</span>
+                  <span v-for="x in shownDisks(d).filter((x) => !diskProblem(x))" :key="x.id" class="disk">
                     <span class="tabular" :data-tip="x.name">{{ bytes(x.totalBytes) }}</span>
                     <span class="bar c-bar" :class="{ low: freePercent(x) < 10 }" :data-tip="`${bytes(x.freeBytes)} of ${bytes(x.totalBytes)} free`"><i :style="{ width: 100 - freePercent(x) + '%' }" /></span>
                     <span class="tabular">{{ 100 - freePercent(x) }} %</span>
@@ -76,22 +81,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </main>
       </div>
       <Transition name="side">
-        <aside v-if="side" class="side">
-          <AddDevice v-if="side.kind === 'add'" />
-          <DeviceEdit v-else-if="side.kind === 'device'" :key="side.deviceId" :device-id="side.deviceId" />
-          <RuleEdit v-else-if="side.kind === 'rule'" :key="side.deviceId + side.ruleId" :device-id="side.deviceId" :rule-id="side.ruleId" />
-          <StreamProfileEdit v-else :key="'p' + side.deviceId" :device-id="side.deviceId" :rule-id="side.ruleId" />
+        <aside v-if="panel" class="side">
+          <DeviceEdit v-if="panel.kind === 'device'" :key="panel.deviceId" :device-id="panel.deviceId" />
+          <RuleEdit v-else-if="panel.kind === 'rule'" :key="panel.deviceId + panel.ruleId" :device-id="panel.deviceId" :rule-id="panel.ruleId" />
+          <StreamProfileEdit v-else :key="'p' + panel.deviceId" :device-id="panel.deviceId" :rule-id="panel.ruleId" />
         </aside>
       </Transition>
     </div>
-    <div class="notch tl" :class="{ under: !!side }"><button class="pill" @click="go()">Done</button></div>
-    <div v-if="side" class="notch tr">
+    <div class="notch tl" :class="{ under: !!panel }"><button class="pill" @click="go()">Done</button></div>
+    <div v-if="panel" class="notch tr">
       <button class="pill icon" aria-label="Close" @click="close"><Icon name="close" /></button>
     </div>
     <div v-else-if="admin" class="notch tr">
       <button class="pill icon" aria-label="Add device" @click="go('config', 'add')"><Icon name="plus" /></button>
     </div>
-    <ConfigTabs active="devices" :class="{ under: !!side }" />
+    <ConfigTabs active="devices" :class="{ under: !!panel }" />
+    <AddDevice v-if="adding" @close="close" />
   </div>
 </template>
 

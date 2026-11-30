@@ -25,7 +25,25 @@ var (
 	errAuth    = errors.New("the camera refused the user or password")
 	errOffline = errors.New("no answer from the camera")
 	errCert    = errors.New("the camera's certificate is not trusted")
+	// Only for a camera checked with strict set: its login was not an Axis one, so no password was sent.
+	errNotAxis = errors.New("the device did not identify itself as an Axis device")
+	// Only with strict set: 403 before any password was sent. AXIS OS answers every request so while it
+	// blocks a client after failed logins or a flood of requests.
+	errBlocked = errors.New("the camera blocks this client for a while")
 )
+
+// statusError is an answer other than 200 from call.
+type statusError struct {
+	method, path string
+	code         int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d", e.method, e.path, e.code)
+}
+
+// axisRealm matches the login realm of an Axis device, "AXIS_" and its serial number (OADM AxisRealm.cs).
+var axisRealm = regexp.MustCompile(`realm\s*=\s*"?AXIS_([0-9A-Fa-f]{12})(?:[^0-9A-Za-z]|$)`)
 
 // classify maps a transport error to one of the errors above.
 func classify(err error) error {
@@ -41,7 +59,7 @@ func classify(err error) error {
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
-		return fmt.Errorf("%w: %v", errOffline, err)
+		return fmt.Errorf("%w: %w", errOffline, err)
 	}
 	return err
 }
@@ -143,9 +161,12 @@ type camera struct {
 	pass    string
 	local   bool // the host camera itself: plain HTTP on the loopback address with the ACAP service account
 	verify  bool // check the HTTPS certificate
+	// strict: a camera not added yet. The password is only sent after a 401 whose realm is an Axis one.
+	strict bool
 
-	mu sync.Mutex
-	ch *challenge
+	mu    sync.Mutex
+	ch    *challenge
+	basic bool // the camera offered only Basic login (AXIS OS 12 over HTTPS can); never used over plain HTTP
 }
 
 func (c *camera) scheme() string {
@@ -201,6 +222,9 @@ func (c *camera) authHeader(method, uri string) string {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.basic {
+		return "Basic " + basic(c.user, c.pass)
+	}
 	if c.ch == nil {
 		return ""
 	}
@@ -212,7 +236,14 @@ func (c *camera) learn(h http.Header) bool {
 	headers := h.Values("WWW-Authenticate")
 	if ch := parseChallenge(headers); ch != nil {
 		c.mu.Lock()
-		c.ch = ch
+		c.ch, c.basic = ch, false
+		c.mu.Unlock()
+		return true
+	}
+	// Digest is preferred; Basic is only taken over HTTPS (OADM VapixClient: "Basic or Digest over HTTPS").
+	if hasBasic(headers) && c.scheme() == "https" {
+		c.mu.Lock()
+		c.basic = true
 		c.mu.Unlock()
 		return true
 	}
@@ -236,11 +267,19 @@ func (c *camera) do(ctx context.Context, method, path string, body []byte, conte
 		if err != nil {
 			return nil, classify(err)
 		}
+		if c.strict && attempt == 0 && resp.StatusCode == http.StatusForbidden && req.Header.Get("Authorization") == "" {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+			resp.Body.Close()
+			return nil, errBlocked
+		}
 		if resp.StatusCode != http.StatusUnauthorized {
 			return resp, nil
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		resp.Body.Close()
+		if c.strict && attempt == 0 && !axisRealm.MatchString(strings.Join(resp.Header.Values("WWW-Authenticate"), ", ")) {
+			return nil, errNotAxis
+		}
 		if attempt > 0 || c.local || !c.learn(resp.Header) {
 			return nil, errAuth
 		}
@@ -259,7 +298,7 @@ func (c *camera) call(ctx context.Context, method, path string, body []byte, con
 		return nil, nil, classify(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return data, resp.Header, fmt.Errorf("%s %s: status %d", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode)
+		return data, resp.Header, &statusError{method: method, path: strings.SplitN(path, "?", 2)[0], code: resp.StatusCode}
 	}
 	return data, resp.Header, nil
 }
