@@ -23,21 +23,22 @@ func basic(user, pass string) string {
 
 // Channel is one enabled view area of a camera (see viewareas.go).
 type Channel struct {
-	ID         string  `json:"id"` // <serial>/<index>
-	Name       string  `json:"name"`
-	Rotation   int     `json:"rotation"`
-	Index      int     `json:"index"`                // VAPIX camera number: RTSP camera=, rules' camera=, recordings' source
-	CameraName string  `json:"cameraName,omitempty"` // the camera's own name for it, e.g. "Camera 2", "Quad view"
-	Source     int     `json:"source"`               // image sensor, 0-based
-	Aspect     float64 `json:"aspect,omitempty"`     // width / height of the upright picture
-	Label      string  `json:"label,omitempty"`      // the admin's own name; replaces the generated one
+	ID         string   `json:"id"` // <serial>/<index>
+	Name       string   `json:"name"`
+	Rotation   int      `json:"rotation"`
+	Index      int      `json:"index"`                // VAPIX camera number: RTSP camera=, rules' camera=, recordings' source
+	CameraName string   `json:"cameraName,omitempty"` // the camera's own name for it, e.g. "Camera 2", "Quad view"
+	Source     int      `json:"source"`               // image sensor, 0-based
+	Aspect     float64  `json:"aspect,omitempty"`     // width / height of the upright picture
+	Label      string   `json:"label,omitempty"`      // the admin's own name; replaces the generated one
+	Sizes      []string `json:"sizes,omitempty"`      // resolutions it can stream ("1920x1080"), largest first
 }
 
 // channelsFrom turns a camera's view areas into channels (named later by nameChannels).
 func channelsFrom(areas []viewArea) []Channel {
 	out := make([]Channel, len(areas))
 	for i, a := range areas {
-		out[i] = Channel{Index: a.Index, CameraName: a.Name, Source: a.Source, Rotation: a.Rotation, Aspect: a.Aspect}
+		out[i] = Channel{Index: a.Index, CameraName: a.Name, Source: a.Source, Rotation: a.Rotation, Aspect: a.Aspect, Sizes: a.Sizes}
 	}
 	return out
 }

@@ -14,6 +14,11 @@ the arrow keys <kbd>←</kbd> <kbd>→</kbd> or by swiping. The button at the to
 
 **Double-click** a tile to see that camera alone; double-click again or press <kbd>Esc</kbd> to go back.
 
+**Digital zoom**: on cameras without PTZ, turn the mouse wheel over a tile to zoom into the picture around the
+pointer (up to 8x) and drag to move around. The badge at the top right shows the zoom; click it to see the whole
+picture again. A zoomed live tile asks the camera for more pixels, so the picture stays sharp. It works in
+Archive too.
+
 A camera with several sensors or view areas shows one tile per view area.
 
 ## Tile controls
@@ -24,7 +29,7 @@ Point at a tile to show its controls at the bottom right:
 | --- | --- |
 | Snapshot | Saves the current picture as a JPEG, named after the camera and the time. |
 | Sound | Turns the camera's sound on or off. Only on cameras with audio. |
-| Stream profile | Picks one of the camera's stream profiles for this tile, or the camera default. |
+| Stream profile | Picks one of the camera's stream profiles for this tile. Without one, each tile asks for the smallest resolution that still fills it, and a larger one when it is enlarged. |
 
 Sound and stream profile are remembered per browser and camera.
 

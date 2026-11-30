@@ -17,11 +17,12 @@ import (
 
 // viewArea is what one channel is on the camera.
 type viewArea struct {
-	Index    int     // VAPIX camera number, n+1 of Image.I<n>
-	Name     string  // the camera's own name, e.g. "View Area 1", "Camera 2", "Quad view"
-	Source   int     // the image sensor, 0-based; a group view's lowest
-	Rotation int     // 0, 90, 180 or 270
-	Aspect   float64 // width / height of the upright picture
+	Index    int      // VAPIX camera number, n+1 of Image.I<n>
+	Name     string   // the camera's own name, e.g. "View Area 1", "Camera 2", "Quad view"
+	Source   int      // the image sensor, 0-based; a group view's lowest
+	Rotation int      // 0, 90, 180 or 270
+	Aspect   float64  // width / height of the upright picture
+	Sizes    []string // the resolutions it can stream ("1920x1080"), largest first
 }
 
 var viewAreaKey = regexp.MustCompile(`^Image\.I(\d+)\.`)
@@ -37,7 +38,7 @@ func parseViewAreas(p map[string]string) []viewArea {
 		}
 	}
 	if len(seen) == 0 { // no view area parameters: one picture, camera 1
-		return []viewArea{{Index: 1, Name: "", Aspect: aspectOf(p, -1, 0)}}
+		return []viewArea{{Index: 1, Name: "", Aspect: aspectOf(p, -1, 0), Sizes: sizesOf(p, -1)}}
 	}
 	var ns []int
 	for n := range seen {
@@ -61,12 +62,47 @@ func parseViewAreas(p map[string]string) []viewArea {
 			v.Rotation = ((r % 360) + 360) % 360
 		}
 		v.Aspect = aspectOf(p, n, v.Rotation)
+		v.Sizes = sizesOf(p, n)
 		out = append(out, v)
 	}
 	if len(out) == 0 { // every view area disabled: the camera still streams camera 1
-		return []viewArea{{Index: 1, Aspect: aspectOf(p, 0, 0)}}
+		return []viewArea{{Index: 1, Aspect: aspectOf(p, 0, 0), Sizes: sizesOf(p, 0)}}
 	}
 	return out
+}
+
+// sizesOf lists the resolutions a view area can stream, largest first, from the same parameters as
+// aspectOf. The UI asks each live pane for the smallest one that still fills it.
+func sizesOf(p map[string]string, n int) []string {
+	list := ""
+	if n >= 0 {
+		list = p["Properties.Image.I"+strconv.Itoa(n)+".Resolution"]
+	}
+	if list == "" {
+		list = p["Properties.Image.Resolution"]
+	}
+	type size struct {
+		s    string
+		w, h int
+	}
+	var out []size
+	seen := map[string]bool{}
+	for _, r := range strings.Split(list, ",") {
+		r = strings.TrimSpace(r)
+		a, b, ok := strings.Cut(r, "x")
+		x, err1 := strconv.Atoi(a)
+		y, err2 := strconv.Atoi(b)
+		if ok && err1 == nil && err2 == nil && x > 0 && y > 0 && !seen[r] {
+			seen[r] = true
+			out = append(out, size{r, x, y})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].w*out[i].h > out[j].w*out[j].h })
+	sizes := make([]string, len(out))
+	for i, s := range out {
+		sizes[i] = s.s
+	}
+	return sizes
 }
 
 // aspectOf is the picture's width / height: from the largest resolution the view area offers (or the

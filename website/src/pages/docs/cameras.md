@@ -35,8 +35,9 @@ Click a row to open its panel on the right:
 
 ![A camera's panel](/nave/screens/device.png)
 
-- **Name, address, user, password**: leave the password empty to keep the stored one. A changed address or
-  account is checked before it is saved.
+- **Name, address, HTTPS port, user, password**: leave the password empty to keep the stored one. A changed
+  address, port or account is checked before it is saved. Video comes over the HTTPS port too, so there is no
+  RTSP port to set.
 - **Open camera interface** opens the camera's own web interface, for everything this app does not do
   (formatting an SD card, network shares, firmware).
 - **Channels**: a camera with several sensors or view areas has one channel per view area, named

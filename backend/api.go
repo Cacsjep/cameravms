@@ -54,12 +54,13 @@ type server struct {
 	mu       sync.Mutex
 	local    *storedDevice // the host camera, once it has answered
 	localCam *camera
-	ready    chan struct{} // closed once the host camera is known (at once in dev mode)
+	ready    chan struct{}      // closed once the host camera is known (at once in dev mode)
 	cams     map[string]*camera // by device id, kept so the digest challenge is reused
 	clk      clocks
 	cache    map[string]cached
 	recs     map[string]cachedRecs
 	ptz      ptzState
+	upgraded map[string]bool // devices whose channels were read again this run
 }
 
 type cachedRecs struct {
@@ -196,8 +197,21 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if !cam.local && len(d.Channels) > 0 && d.Channels[0].Index == 0 {
-		s.upgradeChannels(ctx, cam, d) // stored before channels were view areas: read them once
+	s.mu.Lock()
+	stale := !cam.local && len(d.Channels) > 0 && (d.Channels[0].Index == 0 || d.Channels[0].Sizes == nil) && !s.upgraded[d.ID]
+	if stale {
+		if s.upgraded == nil {
+			s.upgraded = map[string]bool{}
+		}
+		s.upgraded[d.ID] = true
+	}
+	s.mu.Unlock()
+	if stale {
+		if !s.upgradeChannels(ctx, cam, d) { // stored before channels were view areas or had sizes: read them once
+			s.mu.Lock()
+			delete(s.upgraded, d.ID) // the camera did not answer: try again on the next poll
+			s.mu.Unlock()
+		}
 	}
 	disks, err := cam.disks(ctx)
 	if isProblem(err) {
@@ -257,10 +271,10 @@ func (s *server) load(ctx context.Context, d storedDevice) Device {
 // upgradeChannels replaces a device's channels stored before channels were view areas (no index) with
 // the camera's view areas, keeping the admin's names. Channel ids stay "<serial>/<n>", so views keep
 // their tiles.
-func (s *server) upgradeChannels(ctx context.Context, cam *camera, d storedDevice) {
+func (s *server) upgradeChannels(ctx context.Context, cam *camera, d storedDevice) bool {
 	areas, err := cam.viewAreas(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	channels := nameChannels(d.ID, d.Name, keepLabels(channelsFrom(areas), d.Channels))
 	_ = s.st.update(func(st *state) error {
@@ -272,6 +286,7 @@ func (s *server) upgradeChannels(ctx context.Context, cam *camera, d storedDevic
 		return nil
 	})
 	log.Printf("%s: %d channel(s) from the camera's view areas", d.Name, len(channels))
+	return true
 }
 
 func (s *server) loadAll(ctx context.Context, admin bool) []Device {

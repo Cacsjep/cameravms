@@ -400,6 +400,8 @@ function cancelMark() {
         :diagnostics="settings.diagnostics"
         :at="mode === 'archive' ? playhead : undefined"
         :rate="mode === 'archive' ? speed : 1"
+        :sizes="mode === 'live' && !controlsFor(t).profile ? t.channel.sizes : undefined"
+        :zoomable="!ptzSource(t)"
         @state="(s) => setState(t.channel.id, s)"
         @audio="(on) => setPref(t, { audio: on })"
         @profile="(name) => setPref(t, { profile: name })"

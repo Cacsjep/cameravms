@@ -42,29 +42,217 @@ const props = defineProps<{
   at?: number
   /** Playback speed of a recording (1 = normal). */
   rate?: number
+  /**
+   * Live without a picked stream profile: the resolutions the camera offers ("1920x1080"), largest first.
+   * The stream asks for the smallest one that still fills the pane, so small panes cost less.
+   */
+  sizes?: string[]
+  /** Digital zoom with the wheel and panning by dragging (not on PTZ tiles: the camera zooms there). */
+  zoomable?: boolean
 }>()
 
 const emit = defineEmits<{ pick: []; hover: [over: boolean]; state: [state: PlayState]; audio: [on: boolean]; profile: [name: string] }>()
 
 // ---- Real player: connect, report state, and reconnect on its own with growing pauses ----
-const video = ref<HTMLVideoElement>()
+// Two video elements, stacked: the front one shows the picture. A live stream that changes (a resolution
+// for a new pane size or zoom, a profile, sound) starts in the back one and is brought to the front only
+// once it plays, so the picture never goes black in between.
+const videoA = ref<HTMLVideoElement>()
+const videoB = ref<HTMLVideoElement>()
+const front = ref(0)
+const video = computed(() => (front.value ? videoB.value : videoA.value))
+const backVideo = () => (front.value ? videoA.value : videoB.value)
 const waits = [1, 2, 5, 10, 30]
-let player: Player | undefined
-let run = 0
+/** One started stream; `alive` turns false when it is replaced, so its late events are ignored. */
+type Run = { alive: boolean; player?: Player; playing?: boolean }
+let cur: Run | null = null // the stream in the front element
+let next: Run | null = null // a live stream starting in the back element
+let nextTimer = 0
 let attempt = 0
 let timer = 0
 // The position last started; pausing at it keeps the picture, a seek while paused shows one new frame.
 let shownAt = ''
 
+// ---- Digital zoom: wheel over the pane zooms around the pointer, dragging pans, the badge resets ----
+const MAX_ZOOM = 8
+const zoom = ref(1)
+const pan = ref({ x: 0, y: 0 }) // the picture's offset in pane pixels, always <= 0
+// The stream asks for more pixels once the zoom has settled, not for every wheel step.
+const zoomSettled = ref(1)
+let zoomTimer = 0
+watch(zoom, (z) => {
+  clearTimeout(zoomTimer)
+  zoomTimer = window.setTimeout(() => (zoomSettled.value = z), 700)
+})
+function clampPan(x: number, y: number, z: number) {
+  const r = root.value?.getBoundingClientRect()
+  if (!r) return { x: 0, y: 0 }
+  return { x: Math.min(0, Math.max(r.width * (1 - z), x)), y: Math.min(0, Math.max(r.height * (1 - z), y)) }
+}
+function onWheel(e: WheelEvent) {
+  if (!props.zoomable || !root.value) return
+  e.preventDefault()
+  const r = root.value.getBoundingClientRect()
+  const px = e.clientX - r.left
+  const py = e.clientY - r.top
+  const z = zoom.value
+  const next = Math.min(MAX_ZOOM, Math.max(1, z * Math.exp(-e.deltaY * 0.0015)))
+  if (next === z) return
+  // Keep the point under the pointer where it is.
+  pan.value = next === 1 ? { x: 0, y: 0 } : clampPan(px - ((px - pan.value.x) * next) / z, py - ((py - pan.value.y) * next) / z, next)
+  zoom.value = next < 1.02 ? 1 : next
+}
+let drag: { id: number; x: number; y: number; px: number; py: number; moved: boolean } | null = null
+const dragging = ref(false)
+function onDown(e: PointerEvent) {
+  if (zoom.value === 1 || e.button !== 0 || (e.target as HTMLElement).closest('button, .ctl')) return
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.value.x, py: pan.value.y, moved: false }
+  root.value?.setPointerCapture(e.pointerId)
+  dragging.value = true
+}
+function onMove(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id) return
+  const dx = e.clientX - drag.x
+  const dy = e.clientY - drag.y
+  if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true
+  pan.value = clampPan(drag.px + dx, drag.py + dy, zoom.value)
+}
+let justPanned = false
+function onUp(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id) return
+  justPanned = drag.moved // the click that ends a drag does not pick the pane
+  drag = null
+  dragging.value = false
+}
+function onClick() {
+  if (justPanned) return void (justPanned = false)
+  if (props.selectable) emit('pick')
+}
+function resetZoom() {
+  zoom.value = 1
+  pan.value = { x: 0, y: 0 }
+}
+watch(() => props.zoomable, (on) => !on && resetZoom())
+const boxStyle = computed(() => (zoom.value === 1 ? undefined : { transform: `translate(${pan.value.x}px, ${pan.value.y}px) scale(${zoom.value})` }))
+
+// ---- Resolution that fits the pane ----
+// The pane's size in device pixels, measured when it first plays and again (settled) when it is resized.
+const root = ref<HTMLElement>()
+const box = ref({ w: 0, h: 0 })
+let resizeTimer = 0
+const observer = new ResizeObserver(([e]) => {
+  clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(() => {
+    box.value = { w: e.contentRect.width, h: e.contentRect.height }
+    pan.value = clampPan(pan.value.x, pan.value.y, zoom.value) // an enlarged or shrunk pane keeps the picture in view
+  }, 300)
+})
+watch(root, (el, old) => {
+  if (old) observer.unobserve(old)
+  if (el) observer.observe(el)
+})
+/** The smallest offered resolution (same shape as the largest) with at least the pixels the pane shows. */
+const fitSize = computed(() => {
+  const list = (props.sizes ?? []).map((s) => s.split('x').map(Number)).filter(([w, h]) => w > 0 && h > 0)
+  if (!list.length) return ''
+  let { w, h } = box.value
+  if ((!w || !h) && root.value) ({ width: w, height: h } = root.value.getBoundingClientRect())
+  if (!w || !h) return ''
+  const dpr = window.devicePixelRatio || 1
+  const a = props.aspect || 16 / 9
+  // The picture's width on screen: contained in the pane (fit) or covering it (fill).
+  const picW = (props.fit ? Math.min(w, h * a) : Math.max(w, h * a)) * dpr * zoomSettled.value
+  const need = picW * (picW / a) * 0.9 // a little smaller still looks sharp
+  const shape = (s: number[]) => Math.max(s[0], s[1]) / Math.min(s[0], s[1])
+  const same = list.filter((s) => Math.abs(shape(s) - shape(list[0])) < 0.03)
+  const pick = [...same].reverse().find(([sw, sh]) => sw * sh >= need) ?? same[0]
+  return pick.join('x')
+})
+/** The stream's RTSP address with the fitting resolution, unless a stream profile decides it. */
+const rtsp = computed(() => (props.stream ? props.stream.rtsp + (fitSize.value ? `&resolution=${fitSize.value}` : '') : ''))
+
 // What makes a stream start again. The offset is not in it: it follows the playhead, and a (re)start
 // simply begins at the offset of that moment.
-const position = computed(() => (props.stream ? [props.stream.ws, props.stream.rtsp, props.stream.seq, props.stream.scale].join('|') : ''))
+const position = computed(() => (props.stream ? [props.stream.ws, rtsp.value, props.stream.seq, props.stream.scale].join('|') : ''))
+
+function end(r: Run | null) {
+  if (!r) return
+  r.alive = false
+  r.player?.stop()
+}
 
 function close() {
-  run++
+  end(cur)
+  cur = null
   clearTimeout(timer)
-  player?.stop()
-  player = undefined
+  cancelSwitch(false)
+}
+
+/** Drops a stream starting in the back element; `restart` starts the stream the usual way instead. */
+function cancelSwitch(restart: boolean) {
+  end(next)
+  next = null
+  clearTimeout(nextTimer)
+  if (restart) start()
+}
+
+/** A live stream changed while the front one plays: start it behind and swap when it shows a picture. */
+function switchTo(s: NonNullable<typeof props.stream>) {
+  cancelSwitch(false)
+  const el = backVideo()
+  if (!el) return start()
+  const r: Run = { alive: true }
+  next = r
+  shownAt = position.value
+  nextTimer = window.setTimeout(() => r === next && cancelSwitch(true), 15000)
+  import('../video')
+    .then(({ play }) => {
+      if (r.alive) r.player = play(el, s.ws, rtsp.value, undefined, events(r, s, false), 1)
+    })
+    .catch(() => r === next && cancelSwitch(true))
+}
+
+function takeOver(r: Run) {
+  clearTimeout(nextTimer)
+  next = null
+  end(cur)
+  cur = r
+  r.playing = true
+  front.value = front.value ? 0 : 1
+  attempt = 0
+  emit('state', 'playing')
+}
+
+function events(r: Run, s: NonNullable<typeof props.stream>, preview: boolean) {
+  return (event: 'playing' | 'ended' | 'closed' | 'unsupported') => {
+    if (!r.alive) return
+    if (r === next) return event === 'playing' ? takeOver(r) : cancelSwitch(true)
+    if (event === 'unsupported') {
+      close() // no retry: the camera would send the same codec again
+      emit('state', 'unsupported')
+      return
+    }
+    if (event === 'closed') return again()
+    if (event === 'ended') {
+      // A recording played to its end: the playhead moves on to the next one. Live never ends.
+      if (s.offset === undefined) again()
+      return
+    }
+    attempt = 0
+    r.playing = true
+    emit('state', 'playing')
+    if (preview) {
+      video.value?.pause() // a seek while paused: show this one frame, then free the stream
+      close()
+    }
+  }
+}
+
+/** The stream changed: live swaps seamlessly while a picture is showing; everything else starts anew. */
+function restart() {
+  const s = props.stream
+  if (cur?.playing && s && !s.paused && s.offset === undefined && backVideo()) return switchTo(s)
+  start()
 }
 
 function again() {
@@ -82,49 +270,38 @@ function start(retry = false) {
   const preview = !!s.paused
   shownAt = position.value
   emit('state', attempt ? 'reconnecting' : 'connecting')
-  const mine = run
+  const r: Run = { alive: true }
+  cur = r
+  const el = video.value
   import('../video')
     .then(({ play }) => {
-      if (mine !== run || !video.value) return
-      player = play(video.value, s.ws, s.rtsp, s.offset, (event) => {
-        if (mine !== run) return
-        if (event === 'unsupported') {
-          close() // no retry: the camera would send the same codec again
-          emit('state', 'unsupported')
-          return
-        }
-        if (event === 'closed') return again()
-        if (event === 'ended') {
-          // A recording played to its end: the playhead moves on to the next one. Live never ends.
-          if (s.offset === undefined) again()
-          return
-        }
-        attempt = 0
-        emit('state', 'playing')
-        if (preview) {
-          video.value?.pause() // a seek while paused: show this one frame, then free the stream
-          close()
-        }
-      }, s.scale ?? 1)
+      if (r.alive) r.player = play(el, s.ws, rtsp.value, s.offset, events(r, s, preview), s.scale ?? 1)
     })
-    .catch(() => mine === run && again())
+    .catch(() => r.alive && again())
 }
 
 // Playback speed. A new source resets playbackRate to the default, so both are set.
 watch(
-  [() => props.rate ?? 1, video],
-  ([r, el]) => {
-    if (!el) return
-    el.defaultPlaybackRate = r
-    el.playbackRate = r
+  [() => props.rate ?? 1, videoA, videoB],
+  ([r, ...els]) => {
+    for (const el of els) {
+      if (!el) continue
+      el.defaultPlaybackRate = r
+      el.playbackRate = r
+    }
   },
   { immediate: true, flush: 'post' },
 )
 // After render: the element must exist before a stream can start in it. A new element (first render)
 // has no picture yet, so a paused stream shows one frame in it.
-watch(video, () => (shownAt = ''))
-watch([position, () => props.stream?.paused, video], () => start(), { flush: 'post', immediate: true })
-onBeforeUnmount(close)
+watch(videoA, () => (shownAt = ''))
+watch([position, () => props.stream?.paused, videoA], () => restart(), { flush: 'post', immediate: true })
+onBeforeUnmount(() => {
+  close()
+  observer.disconnect()
+  clearTimeout(resizeTimer)
+  clearTimeout(zoomTimer)
+})
 
 // ---- Diagnostics overlay ----
 const stats = ref<StreamStats | null>(null)
@@ -134,7 +311,7 @@ watch(
   (on) => {
     clearInterval(statsTimer)
     stats.value = null
-    if (on) statsTimer = window.setInterval(() => (stats.value = player?.stats() ?? null), 1000)
+    if (on) statsTimer = window.setInterval(() => (stats.value = cur?.player?.stats() ?? null), 1000)
   },
   { immediate: true },
 )
@@ -145,7 +322,7 @@ const diagLines = computed(() => {
   if (!st || !st.width) return ['Waiting for video…']
   const rate = st.kbps >= 1000 ? `${(st.kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(st.kbps)} kbit/s`
   const lines = [`${st.width}×${st.height}`, `${Math.round(st.fps)} fps`, st.codec || 'Codec unknown', rate]
-  if (props.controls?.profiles) lines.push(props.controls.profile ? `Profile ${props.controls.profile}` : 'Camera default stream')
+  if (props.controls?.profiles) lines.push(props.controls.profile ? `Profile ${props.controls.profile}` : fitSize.value ? 'Sized for this pane' : 'Camera default stream')
   else if (props.stream.offset !== undefined) lines.push('Recording')
   if (props.controls?.audio !== null && props.controls) lines.push(props.controls.audio ? 'Sound on' : 'Sound off')
   return lines
@@ -212,21 +389,29 @@ const seed = computed(() => hueOf(props.id))
 
 <template>
   <div
+    ref="root"
     class="tile"
     :role="selectable ? 'button' : undefined"
     :tabindex="selectable ? 0 : undefined"
-    :class="{ selected, highlighted, empty: !!note && !frozen, frozen, 'menu-open': menu }"
+    :class="{ selected, highlighted, empty: !!note && !frozen, frozen, 'menu-open': menu, zoomed: zoom > 1, panning: dragging }"
     :style="{ '--h': seed, '--dur': 14 + (seed % 9) + 's', '--ar': aspect || (portrait ? 9 / 16 : 16 / 9) }"
     :aria-pressed="selectable ? !!selected : undefined"
-    @click="selectable && emit('pick')"
+    @click="onClick"
+    @wheel="onWheel"
+    @pointerdown="onDown"
+    @pointermove="onMove"
+    @pointerup="onUp"
+    @pointercancel="onUp"
+    @touchstart.passive="(e: TouchEvent) => zoom > 1 && e.stopPropagation()"
     @keydown.enter.space.prevent="selectable && emit('pick')"
     @pointerenter="emit('hover', true)"
     @pointerleave="emit('hover', false)"
   >
-    <span v-if="real" class="box" :class="{ hidden: !stream || (!!note && !frozen) }" aria-hidden="true">
-      <video ref="video" class="feed real" :class="{ fit }" :muted="!controls?.audio" playsinline />
+    <span v-if="real" class="box" :class="{ hidden: !stream || (!!note && !frozen) }" :style="boxStyle" aria-hidden="true">
+      <video ref="videoA" class="feed real" :class="{ fit, front: front === 0 }" :muted="!controls?.audio || front !== 0" playsinline />
+      <video ref="videoB" class="feed real" :class="{ fit, front: front === 1 }" :muted="!controls?.audio || front !== 1" playsinline />
     </span>
-    <span v-else-if="!note || frozen" class="box" aria-hidden="true"><span class="feed" :class="{ paused: !moving || frozen, fit }"><i /><i /></span></span>
+    <span v-else-if="!note || frozen" class="box" :style="boxStyle" aria-hidden="true"><span class="feed" :class="{ paused: !moving || frozen, fit }"><i /><i /></span></span>
     <span class="name">{{ name }}</span>
     <span v-if="note" class="meta" :class="status" role="status">
       <Icon v-if="status === 'loading'" name="spinner" class="spin" /><Icon v-else-if="status === 'warn'" name="warn" />{{ note }}
@@ -234,6 +419,9 @@ const seed = computed(() => hueOf(props.id))
     <span v-if="diagLines.length && (!note || frozen)" class="diag tabular" aria-label="Stream details">
       <span v-for="l in diagLines" :key="l">{{ l }}</span>
     </span>
+    <button v-if="zoom > 1" class="zbadge tabular" type="button" title="Back to the whole picture" aria-label="Reset zoom" @click.stop="resetZoom" @dblclick.stop @pointerdown.stop>
+      {{ zoom.toFixed(1) }}×<Icon name="close" />
+    </button>
     <slot />
     <span v-if="showControls" class="ctl" @click.stop @dblclick.stop @pointerdown.stop>
       <button class="cbtn" type="button" aria-label="Save a snapshot" title="Snapshot" @click="snapshot"><Icon name="snapshot" /></button>
@@ -283,6 +471,9 @@ const seed = computed(() => hueOf(props.id))
 /* Real video: the browser scales the picture; "fit" shows all of it, otherwise it fills the pane. */
 .feed.real { width: 100%; height: 100%; background: #000; object-fit: cover; }
 .feed.real.fit { width: 100%; height: 100%; object-fit: contain; }
+/* Both elements share the box; the front one covers the other (its black background included). */
+.box > .feed.real { grid-area: 1 / 1; }
+.box > .feed.real.front { z-index: 1; }
 /* Text sits on the picture, so it stays light in both themes. */
 .tile:not(.empty) { color: #fff; }
 .tile:not(.empty) .meta { color: rgba(255, 255, 255, 0.72); }
@@ -309,6 +500,17 @@ const seed = computed(() => hueOf(props.id))
   position: absolute; right: 10px; bottom: 50px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
   padding: 6px 9px; border-radius: 8px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 11px; line-height: 1.35; text-align: left; pointer-events: none;
 }
+/* Digital zoom: the picture is scaled inside the pane; the badge top right resets it. */
+.box { transform-origin: 0 0; }
+.tile.zoomed { cursor: grab; }
+.tile.zoomed.panning { cursor: grabbing; }
+.tile.zoomed .name { right: 86px; }
+.zbadge {
+  position: absolute; top: 9px; right: 10px; z-index: 3; display: flex; align-items: center; gap: 3px; height: 26px; padding: 0 6px 0 9px;
+  border-radius: 9px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.zbadge:hover { background: rgba(0, 0, 0, 0.8); }
+.zbadge :deep(svg) { width: 14px; height: 14px; }
 /* Snapshot, sound and stream profile: a small dark bar, bottom right, while the pointer is over the pane. */
 .ctl {
   position: absolute; right: 10px; bottom: 10px; z-index: 3; display: flex; gap: 2px; padding: 3px; border-radius: 12px;

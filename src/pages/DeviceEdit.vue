@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { api } from '../api'
 import { go } from '../router'
 import { clockProblem, diskProblem, refresh, ruleLine, shownDisks, store, usable, fail } from '../store'
-import { address, maxLength, required, useValidation, wholeNumber } from '../validate'
+import { address, joinAddress, maxLength, required, splitAddress, useValidation, wholeNumber } from '../validate'
 import Field from '../components/Field.vue'
 import Icon from '../components/Icon.vue'
 
@@ -11,7 +11,17 @@ import Icon from '../components/Icon.vue'
 const props = defineProps<{ deviceId: string }>()
 
 const device = computed(() => store.devices.find((d) => d.id === props.deviceId))
-const form = reactive({ name: device.value?.name ?? '', address: device.value?.address ?? '', user: device.value?.user ?? '', password: '' })
+const form = reactive({ name: device.value?.name ?? '', host: '', port: 443, user: device.value?.user ?? '', password: '' })
+// The address is edited as host and HTTPS port; stored together ("host:port", or the host alone on 443).
+// Video comes over the same port (RTSP over WebSocket), so there is no RTSP port to set.
+Object.assign(form, splitAddress(device.value?.address ?? ''))
+const fullAddress = computed(() => joinAddress(form.host, form.port))
+/** A port typed into the address field moves to the port field. */
+function hostBlur() {
+  const s = splitAddress(form.host)
+  if (s.port !== 443 || s.host !== form.host.trim()) Object.assign(form, s)
+  v.touch('address')
+}
 // Channel names, for a camera with several: empty uses "<device> · <camera's name for it>".
 const labels = reactive<Record<string, string>>(Object.fromEntries((device.value?.channels ?? []).map((c) => [c.id, c.label ?? ''])))
 const generated = (c: { id: string; cameraName?: string }) => `${form.name.trim() || device.value?.name} · ${c.cameraName || 'View ' + c.id.split('/')[1]}`
@@ -34,11 +44,12 @@ const v = useValidation({
   name: () => required(form.name, 'Name') || maxLength(form.name, 64, 'Name'),
   address: () => {
     if (local.value) return ''
-    const e = address(form.address)
+    const e = address(form.host)
     if (e) return e
-    const other = store.devices.find((d) => d.id !== props.deviceId && d.address === form.address.trim())
+    const other = store.devices.find((d) => d.id !== props.deviceId && d.address === fullAddress.value)
     return other ? `This address is already used by ${other.name}` : ''
   },
+  port: () => (local.value ? '' : wholeNumber(form.port, 1, 65535, 'Port')),
   disks: () => disks.map((_, i) => diskError(i)).find(Boolean) ?? '',
   user: () => (local.value ? '' : required(form.user, 'User') || (/\s/.test(form.user) ? 'A user name cannot contain spaces' : '')),
 })
@@ -47,7 +58,7 @@ async function save() {
   if (!v.valid.value) return v.touchAll()
   busy.value = true
   try {
-    await api.updateDevice(props.deviceId, { ...form, name: form.name.trim(), address: form.address.trim(), user: form.user.trim(), labels: { ...labels } })
+    await api.updateDevice(props.deviceId, { name: form.name.trim(), address: fullAddress.value, user: form.user.trim(), password: form.password, labels: { ...labels } })
     for (const d of disks) {
       const days = d.limit ? d.days : 0
       if (device.value?.disks.find((x) => x.id === d.id)?.retentionDays !== days) await api.setRetention(props.deviceId, d.id, days)
@@ -86,12 +97,13 @@ async function remove() {
         <div class="group tabular">
           <Field v-model="form.name" label="Name" icon="name" :error="v.shown('name')" @blur="v.touch('name')" />
           <template v-if="!device.local">
-            <Field v-model="form.address" label="Address" icon="address" :error="v.shown('address')" @blur="v.touch('address')" />
+            <Field v-model="form.host" label="Address" icon="address" :error="v.shown('address')" @blur="hostBlur" />
+            <Field v-model="form.port" label="HTTPS port" icon="port" type="number" :error="v.shown('port')" @blur="v.touch('port')" />
             <Field v-model="form.user" label="User" icon="user" :error="v.shown('user')" @blur="v.touch('user')" />
             <Field v-model="form.password" label="Password" icon="password" type="password" autocomplete="new-password" />
           </template>
           <div v-else class="row"><span class="grow">Address</span><span class="val">{{ device.address }}</span></div>
-          <a class="row" :href="device.local ? '/' : 'https://' + device.address" target="_blank" rel="noopener noreferrer">
+          <a class="row" :href="device.local ? '/' : 'https://' + fullAddress" target="_blank" rel="noopener noreferrer">
             <span class="grow">Open camera interface</span>
             <span class="cut end"><span class="go"><Icon name="open" /></span></span>
           </a>

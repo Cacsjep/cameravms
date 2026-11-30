@@ -25,6 +25,8 @@ export interface Channel {
   aspect?: number
   /** The admin's own name, which replaces the generated one. */
   label?: string
+  /** Resolutions the camera can stream for it ("1920x1080"), largest first. */
+  sizes?: string[]
 }
 
 /** The two rule actions on the camera that record video. */

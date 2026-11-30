@@ -24,7 +24,7 @@ buttons.
 | Host camera | Reached at `127.0.0.12` with the `"default"` VAPIX service account over D-Bus (`param.cgi` answers 401 to the app's own name). |
 | Remote cameras | HTTPS only, digest (Basic over HTTPS when that is all they offer), admin account stored in `localdata/nave.json`. The password is only sent after a 401 with an `AXIS_<serial>` realm. |
 | Channels | Every enabled view area (`Image.I<n>`, camera number n+1), as in OADM: extra view areas and quad / group views too. Name "<device> · <camera's name>" unless renamed in the device panel (decided with the user 2026-11-30). Aspect from the largest resolution, turned for 90/270. |
-| Video | media-stream-library 13 (`Html5VideoPipeline`, MSE) over a byte relay; live asks `videocodec=h264`; archive `recordingid=` + `Scale` for speed. |
+| Video | media-stream-library 13 (`Html5VideoPipeline`, MSE) over a byte relay; live asks `videocodec=h264` and, without a picked profile, `resolution=` the smallest of the channel's `sizes` (Properties.Image.Resolution, read with the view areas) that fills the pane (VideoTile, re-picked after a resize); a remote camera's HTTPS port is part of its address (`host:port`), video uses it too (RTSP over WebSocket), so there is no RTSP port; archive `recordingid=` + `Scale` for speed. |
 | Archive | Gaps are skipped while playing; the playhead waits for video; rewind / fast forward 60, 30, 10, 5 min; speed ring 0.5x-8x around play. |
 | Rules | Read from and written to the camera (action rules with a recording action); nothing stored by the app. Triggers come from `GetEventInstances`, stateless events included; a rule keeps its own message filter while its trigger is unchanged. |
 | Clock drift | `time.cgi` every 10 s while a UI polls `api/op/clocks`; warning above 2 s; recording times are moved by the offset. |
@@ -42,6 +42,9 @@ buttons.
 - On the Devices page everything (add is the exception: a dialog) opens as a side panel beside the list.
 - One accent, Axis yellow `#ffcc33` with black text; recordings and storage bars blue; delete red.
   Icons: Material Design Icons from `@mdi/js` only, nothing loaded from the network.
+- Digital zoom on non-PTZ tiles (live and archive): wheel zooms around the pointer up to 8x, drag pans, a
+  badge top right resets; it is a CSS transform on the tile's `.box`, and a settled live zoom raises the
+  fitted resolution. PTZ tiles keep the wheel for nothing (the camera's own zoom is on the pad).
 - Views are built on a 20 x 20 grid. Per-browser settings (theme, fit, diagnostics, tile sound / profile)
   live in localStorage; Verify HTTPS is app-wide and admin-only.
 
@@ -157,6 +160,9 @@ build.ps1 deploy.ps1  build with goxisbuilder into build/; install on the camera
 - **The player library never starts the element and sets `src` late.** The `<video>` stays mounted (a
   `v-if` removed it in gaps and the next clip never started), autoplays muted, and is played again on
   `onSourceOpen`. Close a pipeline that is stopped before its socket opened when `ready` resolves.
+- **A new source in the same `<video>` flashes black.** A tile has two stacked video elements; a live
+  stream that changes while playing (resolution, profile, sound) starts in the back one and swaps to the
+  front on its first picture (`switchTo` in VideoTile). Archive and broken streams restart in place.
 - **Recordings arrive at 1x** unless `PLAY` carries `Scale: <speed>`; the camera honours it (4x measured).
 - **The camera forwards the full proxy path**; a target with a sub-path is wrong. Keep targets at the root.
 - **AXIS OS blocks a client** for minutes after about 5 requests to the same URL in 30 s when

@@ -7,14 +7,14 @@ const props = defineProps<{
   label: string
   modelValue: string | number
   type?: 'text' | 'password' | 'number'
-  icon?: 'name' | 'address' | 'user' | 'password' | 'time'
+  icon?: 'name' | 'address' | 'port' | 'user' | 'password' | 'time'
   error?: string
   autocomplete?: string
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [value: string | number]; blur: [] }>()
 
-const glyph = { name: 'tag', address: 'web', user: 'user', password: 'key', time: 'clock' } as const
+const glyph = { name: 'tag', address: 'web', port: 'lock', user: 'user', password: 'key', time: 'clock' } as const
 
 const id = useId()
 // A password can be shown while its field has focus; it is hidden again as soon as focus leaves.

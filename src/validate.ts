@@ -57,6 +57,22 @@ export function address(value: string): string {
   return ''
 }
 
+/** Splits "host", "host:port", "[v6]" or "[v6]:port" into host and port (443 when none is given). */
+export function splitAddress(value: string): { host: string; port: number } {
+  const v = value.trim()
+  const v6 = v.match(/^(\[[^\]]*\])(?::(\d+))?$/)
+  if (v6) return { host: v6[1], port: v6[2] ? Number(v6[2]) : 443 }
+  const i = v.lastIndexOf(':')
+  if (i > 0 && v.indexOf(':') === i && /^\d+$/.test(v.slice(i + 1))) return { host: v.slice(0, i), port: Number(v.slice(i + 1)) }
+  return { host: v, port: 443 }
+}
+
+/** The stored address: the host alone on the HTTPS default port 443, "host:port" otherwise. */
+export function joinAddress(host: string, port: number): string {
+  const h = host.trim()
+  return port === 443 || !Number.isInteger(port) ? h : `${h}:${port}`
+}
+
 export function wholeNumber(value: number, min: number, max: number, label: string): string {
   if (!Number.isInteger(value)) return `${label} must be a whole number`
   if (value < min || value > max) return `${label} must be between ${min} and ${max}`
