@@ -212,7 +212,7 @@ const seed = computed(() => hueOf(props.id))
   <component
     :is="selectable ? 'button' : 'div'"
     class="tile"
-    :class="{ selected, highlighted, empty: !!note && !frozen, frozen, menu }"
+    :class="{ selected, highlighted, empty: !!note && !frozen, frozen, 'menu-open': menu }"
     :style="{ '--h': seed, '--dur': 14 + (seed % 9) + 's', '--ar': aspect || (portrait ? 9 / 16 : 16 / 9) }"
     :aria-pressed="selectable ? !!selected : undefined"
     @click="selectable && emit('pick')"
@@ -310,7 +310,7 @@ const seed = computed(() => hueOf(props.id))
   position: absolute; right: 10px; bottom: 10px; z-index: 3; display: flex; gap: 2px; padding: 3px; border-radius: 12px;
   background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 0; transition: opacity 0.15s;
 }
-.tile:hover .ctl, .tile:focus-within .ctl, .tile.menu .ctl { opacity: 1; }
+.tile:hover .ctl, .tile:focus-within .ctl, .tile.menu-open .ctl { opacity: 1; }
 .cbtn { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: inherit; transition: background 0.12s, color 0.12s; }
 .cbtn:hover { background: rgba(255, 255, 255, 0.14); }
 .cbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
