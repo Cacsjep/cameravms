@@ -6,6 +6,12 @@ section to its version and date. Each entry is one short line in plain words (wh
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-30
+
+### Fixed
+
+- NAVE opens in dark mode again: it no longer takes over the theme and tile settings of another app on the same camera.
+
 ## [0.1.2] - 2026-11-30
 
 ### Added

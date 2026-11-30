@@ -11,7 +11,8 @@ export interface Settings {
   tiles: Record<string, { audio?: boolean; profile?: string }>
 }
 
-const KEY = 'microvms.settings'
+// Its own key: other apps on the same camera share this origin (Micro VMS used 'microvms.settings').
+const KEY = 'nave.settings'
 const defaults: Settings = { theme: 'dark', fit: 'fill', diagnostics: false, tiles: {} }
 
 function load(): Settings {
