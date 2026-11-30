@@ -6,6 +6,19 @@ section to its version and date. Each entry is one short line in plain words (wh
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-30
+
+### Added
+
+- Live tiles without a stream profile get the smallest resolution that fills them, so small tiles use less bandwidth.
+- An HTTPS port field in a camera's panel.
+- Digital zoom on cameras without PTZ: mouse wheel over a tile, drag to move, in Live and Archive.
+- An app icon: a yellow N, in the browser tab and on the website.
+
+### Changed
+
+- Changing a live stream (zoom, tile size, profile, sound) no longer flashes black: the new stream takes over once it shows a picture.
+
 ## [0.1.1] - 2026-11-30
 
 ### Changed
